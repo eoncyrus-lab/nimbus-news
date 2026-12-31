@@ -27,9 +27,8 @@ docs/                      # 部署、架构与维护文档
 
 ## 配置约定
 
-- `config.platform.yaml.example`: 当前 15 源/2 渠道拓扑的无密钥模板
-- `config.platform.yaml`: 本地运行配置，已加入 `.gitignore`（`make init` 从模板生成）
-- `config.platform.yaml`: 本机运行配置（含 `${VAR}` 引用），已加入 `.gitignore`
+- `config.platform.yaml.example`: 当前 11 源/2 渠道拓扑的无密钥模板
+- `config.platform.yaml`: 本机运行配置（含 `${VAR}` 引用），已加入 `.gitignore`（`make init` 从模板生成）
 - `config.dump.yaml`: source-dump 用配置，`make dump-config` 从模板生成，已加入 `.gitignore`
 - `.env.example`: 可提交的环境变量模板
 - `.env`: 本地/生产密钥，已加入 `.gitignore`
@@ -134,6 +133,5 @@ make restore FILE=backups/platform_xxx.db
 ## 文档入口
 
 - [部署说明](docs/deployment.md)
-- [架构方案（2026-11-09）](docs/architecture-v2-2026-11-09.md)
-- [数据源输出格式](docs/source-output-format.md)
+- [事件模型](docs/event-model.md)
 - [文档索引](docs/README.md)

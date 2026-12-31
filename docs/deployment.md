@@ -2,7 +2,7 @@
 
 ## 拓扑
 
-- **代码仓**：`nimbus-news`（唯一 git 仓库；nimbus-os 持 datasources/guanfu 模块，经 go.mod replace 引用）
+- **代码仓**：`nimbus-news`（唯一 git 仓库；`third_party/datasources` 随仓维护，经 `go.mod` `replace` 引用）
 - **运行实例**：同一时刻只能有一个 `active` 实例（唯一摄入/推送），其余为 `standby`/`admin` 只读。
   当前默认由 Mac 承担 `active`，`deploy/launch-mac.sh` 注入 `NIMBUS_RUNTIME_ROLE=active`。
 - **进程**：`./bin/platform -config config.platform.yaml`，API 仅监听 127.0.0.1:8081
@@ -200,8 +200,6 @@ make config-diff CONFIG=config.platform.yaml
 - source-dump 用配置：`make dump-config` 从模板生成 `config.dump.yaml`
 - 常用密钥：`WECHAT_WEBHOOK`、`DISCORD_PUSH_WEBHOOK`、`FRED_API_KEY`（宏观报告）、
   `GLM_API_KEY`（翻译/简评）、`NIMBUS_ADMIN_TOKEN`（管理 API）
-
-数据源全览见 nimbus-os 仓 `docs/references/news-sources.md`（news 仓源码为准，文档随源变更在 nimbus-os 更新）。
 
 ## 本地开发
 

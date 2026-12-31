@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""VIX 恐慌指数 + 期限结构（经 data-access facade → market-hub）。
+"""VIX 恐慌指数 + 期限结构（经 yfinance 拉取 ^VIX9D/^VIX/^VIX3M/^VIX6M）。
 
-数据: facade `quote` 的 ^VIX9D/^VIX/^VIX3M/^VIX6M（market-hub Yahoo）。
 术语: VIX3M>VIX = contango(正常/平静);VIX>VIX3M = backwardation(恐慌/risk-off)。
 输出中文摘要到 stdout,供 news 平台 script 源推送。
 
@@ -9,41 +8,40 @@
 """
 import argparse
 import json
-import os
 import sys
 
-# (输出键, 中文标签, facade 规范符号)
+# (输出键, 中文标签, Yahoo 符号)
 TENORS = [("_VIX9D", "9日", "^VIX9D"), ("_VIX", "VIX", "^VIX"),
           ("_VIX3M", "3月", "^VIX3M"), ("_VIX6M", "6月", "^VIX6M")]
 
-_data = None
-
-
-def _facade():
-    """Lazily import the data-access facade SDK (the single read path)."""
-    global _data
-    if _data is None:
-        pkg = os.environ.get("DATA_ACCESS_PKG", os.path.expanduser("~/nimbus-os/services/data-access"))
-        if pkg not in sys.path:
-            sys.path.insert(0, pkg)
-        from data_access import legacy as data  # noqa: PLC0415
-        _data = data
-    return _data
-
 
 def fetch_all() -> dict:
-    """{输出键: {current_price, price_change, price_change_percent}} via facade quote。"""
+    """{输出键: {current_price, price_change, price_change_percent}} via yfinance。"""
     try:
-        by_fac = {q.get("symbol"): q for q in (_facade().quote(*[t[2] for t in TENORS]) or [])}
+        import yfinance as yf
     except Exception as e:
-        print(f"WARN: facade quote failed: {e}", file=sys.stderr)
+        print(f"WARN: yfinance unavailable: {e}", file=sys.stderr)
         return {}
     out = {}
-    for key, _, fac in TENORS:
-        q = by_fac.get(fac) or {}
-        out[key] = {"current_price": q.get("last"),
-                    "price_change": q.get("change") or 0,
-                    "price_change_percent": q.get("change_pct") or 0}
+    for key, _, sym in TENORS:
+        try:
+            hist = yf.Ticker(sym).history(period="5d")
+            if hist is None or len(hist) == 0:
+                continue
+            closes = hist["Close"].dropna()
+            if len(closes) == 0:
+                continue
+            last = float(closes.iloc[-1])
+            prev = float(closes.iloc[-2]) if len(closes) >= 2 else last
+            chg = last - prev
+            chg_pct = (chg / prev * 100.0) if prev else 0.0
+            out[key] = {
+                "current_price": round(last, 2),
+                "price_change": round(chg, 2),
+                "price_change_percent": round(chg_pct, 2),
+            }
+        except Exception as e:
+            print(f"WARN: yfinance {sym} failed: {e}", file=sys.stderr)
     return out
 
 

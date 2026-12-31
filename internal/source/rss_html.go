@@ -1,6 +1,7 @@
 package source
 
 import (
+	"encoding/xml"
 	"fmt"
 	"html"
 	"io"
@@ -264,4 +265,29 @@ func htmlToPlainTextWithBreaks(s string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func hasAttr(attrs []xml.Attr, local string) bool {
+	for _, attr := range attrs {
+		if strings.EqualFold(attr.Name.Local, local) && strings.TrimSpace(attr.Value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func pickLongestContent(candidates ...string) string {
+	best := ""
+	bestLen := 0
+	for _, c := range candidates {
+		trimmed := strings.TrimSpace(c)
+		if trimmed == "" {
+			continue
+		}
+		if n := len([]rune(trimmed)); n > bestLen {
+			best = c
+			bestLen = n
+		}
+	}
+	return best
 }

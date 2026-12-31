@@ -2,6 +2,7 @@ package event
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,5 +202,32 @@ func TestIdentityHelpers(t *testing.T) {
 	}
 	if Jaccard(TitleTokens("fed cuts rates"), TitleTokens("fed cuts rates")) != 1 {
 		t.Fatal("identical titles should have jaccard 1")
+	}
+}
+
+func TestClassifyFiscalPolicyAndBoundedBody(t *testing.T) {
+	rules := DefaultRules()
+
+	// 1. 财政/补贴新闻不应误判为 central_bank（90+10=100 instant），应归入 fiscal_policy（60+10=70 defer）。
+	cls, _, crit := rules.Classify("2027年手机国补正式退出，华为Mate 90系列率先推出新年补贴", "财政部发布通知，2027年手机品类不再享有中央财政补贴。")
+	if cls != ClassFiscalPolicy {
+		t.Fatalf("subsidy class = %s, want %s", cls, ClassFiscalPolicy)
+	}
+	if crit {
+		t.Fatal("subsidy news should not be critical")
+	}
+	cls2, _, crit2 := rules.Classify("清洁机器人首进补贴清单 2027年“两新”政策上新", "第一批约490亿元超长期特别国债资金支持设备更新。")
+	if cls2 != ClassFiscalPolicy || crit2 {
+		t.Fatalf("two-new policy got class=%s critical=%v, want %s/false", cls2, crit2, ClassFiscalPolicy)
+	}
+
+	// 2. 长文末尾交叉链接中的 FOMC 不应触发 critical 或覆盖主分类。
+	filler := strings.Repeat("Manufacturing activity held steady across surveyed firms. ", 5)
+	cls3, _, crit3 := rules.Classify("China PMI: Manufacturing 49.5 (expected 49.5) Services 50.0", filler+"Event calendar in Asia: China PMIs after impactful FOMC minutes")
+	if cls3 != ClassDataSurprise {
+		t.Fatalf("pmi class = %s, want %s", cls3, ClassDataSurprise)
+	}
+	if crit3 {
+		t.Fatal("footer FOMC reference should not trigger critical")
 	}
 }

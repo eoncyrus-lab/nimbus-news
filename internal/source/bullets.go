@@ -5,13 +5,47 @@ import (
 	"unicode"
 )
 
+// stripWireFooter 移除财经快讯源（如 investinglive/forexlive）文末的关联文章导流与作者署名，
+// 避免底部交叉链接标题污染事件分类与关键词路由。
+func stripWireFooter(text string) string {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if text == "" {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	skipNext := false
+	for _, raw := range lines {
+		trimmed := strings.TrimSpace(raw)
+		lower := strings.ToLower(trimmed)
+		if skipNext {
+			skipNext = false
+			if trimmed != "" {
+				continue
+			}
+		}
+		if strings.HasPrefix(lower, "preview/background here:") ||
+			strings.HasPrefix(lower, "preview here:") ||
+			strings.HasPrefix(lower, "related:") ||
+			strings.HasPrefix(lower, "read more:") {
+			skipNext = true
+			continue
+		}
+		if strings.HasPrefix(lower, "this article was written by ") {
+			continue
+		}
+		out = append(out, raw)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
 // formatBulletContent 把长文按句/段切成分点。
 //
 // ForexLive 的“每日要闻汇总”会把几十条快讯拼成一段上万字符的正文，直接推送
 // 很难读。这里按换行、ForexLive 的 "---" 分隔符和句子边界切分，每条一行。
 // 只在正文达到 minRunes 时启用，普通 1–3 句快讯保持原文。
 func formatBulletContent(text string, minRunes int) string {
-	text = strings.TrimSpace(text)
+	text = stripWireFooter(text)
 	if minRunes <= 0 {
 		minRunes = 400
 	}

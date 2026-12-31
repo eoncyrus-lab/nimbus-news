@@ -280,6 +280,7 @@ type rssItem struct {
 	Title          string
 	Link           string
 	Description    string
+	PlainContent   string
 	ContentEncoded string
 	GUID           string
 	PubDate        string
@@ -353,9 +354,15 @@ func (item *rssItem) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) 
 				return err
 			}
 		case "content":
-			item.MediaContents = append(item.MediaContents, mediaFromAttrs(element.Attr))
-			if err := decoder.Skip(); err != nil {
-				return err
+			if element.Name.Space == "" && !hasAttr(element.Attr, "url") {
+				if err := decoder.DecodeElement(&item.PlainContent, &element); err != nil {
+					return err
+				}
+			} else {
+				item.MediaContents = append(item.MediaContents, mediaFromAttrs(element.Attr))
+				if err := decoder.Skip(); err != nil {
+					return err
+				}
 			}
 		case "thumbnail":
 			item.MediaThumbnails = append(item.MediaThumbnails, mediaFromAttrs(element.Attr))
@@ -539,14 +546,14 @@ func (r *RSSSource) FetchContext(ctx context.Context) ([]*model.Message, error) 
 
 		// 处理 content，清理并去重
 		cleanTitle := htmlToPlainText(title)
-		rawContent := item.Description
-		if strings.TrimSpace(item.ContentEncoded) != "" {
-			rawContent = item.ContentEncoded
-		}
+		rawContent := pickLongestContent(item.ContentEncoded, item.PlainContent, item.Description)
 		cleanContent := htmlToPlainText(rawContent)
 		if r.formatBullets {
 			// 分点源需要保留 <li>/<p> 边界，否则列表会粘成一整段。
 			cleanContent = htmlToPlainTextWithBreaks(rawContent)
+		}
+		if strings.Contains(r.url, "investinglive.com") || strings.Contains(r.url, "forexlive.com") {
+			cleanContent = stripWireFooter(cleanContent)
 		}
 		// Google News 的 description 通常包含来源信息，提取有用内容
 		if r.isGoogleNews {

@@ -144,7 +144,7 @@ func (e *NewsEnhancer) EnhanceBatch(ctx context.Context, newsList []*model.Messa
 //   - 结构化报告（宏观/观复/A股扫描等，已是中文）→ deepseek-v4-pro 快速解读影响（仅追加点评，不动正文）
 //   - 普通外文新闻 → deepseek-v4-flash 翻译原文（替换标题/正文）+ 简评
 func (e *NewsEnhancer) Enhance(ctx context.Context, news *model.Message) (EnhanceResult, error) {
-	if !e.config.Enabled {
+	if !e.isEnabled() {
 		return EnhanceResult{}, nil
 	}
 

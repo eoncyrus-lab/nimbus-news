@@ -231,6 +231,7 @@ func isAdminPath(path string) bool {
 	for _, prefix := range []string{
 		"/api/config", "/api/channels", "/api/sources",
 		"/api/digest", "/api/store", "/api/macro",
+		"/api/events", "/api/news",
 		"/api/status", "/api/schedule", "/api/runtime",
 	} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {

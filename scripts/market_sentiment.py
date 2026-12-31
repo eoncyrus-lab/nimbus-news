@@ -16,12 +16,13 @@ import io
 import json
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(_k, None)
 
+_TZ_BJ = timezone(timedelta(hours=8))
 _VOL_CACHE = Path(__file__).resolve().parent.parent / "data" / "cache" / "sentiment_volume.json"
 
 _INDEX_SPEC = [
@@ -107,7 +108,7 @@ def _fetch_breadth(ak) -> tuple[int, int]:
 
 
 def _fetch_limits(ak) -> tuple[int, int, float]:
-    now = datetime.now()
+    now = datetime.now(_TZ_BJ)
     # 盘前/周末回退最近有数据的日期（最多查 4 天）
     for delta in range(0, 4):
         d = (now - timedelta(days=delta)).strftime("%Y%m%d")
@@ -162,8 +163,10 @@ def main() -> int:
     args = parser.parse_args()
 
     import akshare as ak
+    from utils import install_network_timeouts
+    install_network_timeouts(15)
 
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(_TZ_BJ).strftime("%Y-%m-%d")
     indices, total_vol = _fetch_indices_and_volume(ak)
     vol_chg = _volume_change_pct(today_str, total_vol)
     up, down = _fetch_breadth(ak)

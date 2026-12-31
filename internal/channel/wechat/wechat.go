@@ -157,9 +157,12 @@ func validateImageURL(rawURL string) error {
 	if u.Scheme != "https" {
 		return fmt.Errorf("image url must be https, got %q", u.Scheme)
 	}
-	host := u.Hostname()
+	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
 	if host == "" {
 		return fmt.Errorf("image url missing host")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".local") {
+		return fmt.Errorf("image url blocked: local host %s", host)
 	}
 	// 域名直连走 DNS,兜底拦截 IP 字面量的私网/保留段
 	if ip := net.ParseIP(host); ip != nil {

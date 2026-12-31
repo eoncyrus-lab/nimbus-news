@@ -842,7 +842,13 @@ func (s *DigestStore) ExpireDue(ctx context.Context) (digest.ExpiryResult, error
 		itemsBucket := tx.Bucket([]byte(digestBucketV1))
 		deliveriesBucket := tx.Bucket([]byte(digestDeliveriesBucket))
 		itemUpdates := make(map[string]digest.Item)
+		seenItemIDs := make(map[string]struct{})
 		processItem := func(key, value []byte) error {
+			k := string(key)
+			if _, seen := seenItemIDs[k]; seen {
+				return nil
+			}
+			seenItemIDs[k] = struct{}{}
 			item, changed, err := decodeDigestItem(value, now)
 			if err != nil {
 				return err
@@ -856,7 +862,7 @@ func (s *DigestStore) ExpireDue(ctx context.Context) (digest.ExpiryResult, error
 				result.Items++
 			}
 			if changed {
-				itemUpdates[string(key)] = item
+				itemUpdates[k] = item
 			}
 			return nil
 		}
@@ -889,6 +895,7 @@ func (s *DigestStore) ExpireDue(ctx context.Context) (digest.ExpiryResult, error
 		if err == nil && !useIndex {
 			s.setIndexesEnabled(false)
 			itemUpdates = make(map[string]digest.Item)
+			seenItemIDs = make(map[string]struct{})
 			result.Items = 0
 			err = itemsBucket.ForEach(processItem)
 		}

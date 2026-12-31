@@ -16,13 +16,14 @@ import json
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # 国内行情直连，避免走海外代理导致超时或被封
 for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(_k, None)
 
+_TZ_BJ = timezone(timedelta(hours=8))
 _CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "cache" / "ashare_codes.json"
 _CODE_CACHE_TTL_S = 7 * 86400
 
@@ -105,6 +106,9 @@ def main() -> int:
     parser.add_argument("--top", type=int, default=5, help="返回前 N 个板块")
     args = parser.parse_args()
 
+    from utils import install_network_timeouts
+    install_network_timeouts(15)
+
     try:
         sectors = fetch_hot_sectors(max(1, args.top))
     except Exception as e:
@@ -113,7 +117,7 @@ def main() -> int:
 
     payload = {
         "type": "hot_sector_report",
-        "date": datetime.now().strftime("%Y-%m-%d"),
+        "date": datetime.now(_TZ_BJ).strftime("%Y-%m-%d"),
         "sectors": sectors,
     }
     if args.json_only:

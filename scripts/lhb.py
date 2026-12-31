@@ -71,12 +71,16 @@ def _fetch_lhb(ak, min_net_wan: float, top_n: int):
             net_val = _safe_float(row.get(net_col))
             if not code or not name or abs(net_val) < min_net_yuan:
                 continue
+            raw_reason = row.get(reason_col, "") if reason_col else ""
+            reason = "" if raw_reason is None or (isinstance(raw_reason, float) and raw_reason != raw_reason) else str(raw_reason).strip()
+            if reason.lower() == "nan":
+                reason = ""
             item = {
                 "code": code,
                 "name": name,
                 "change_pct": round(_safe_float(row.get(chg_col)) if chg_col else 0.0, 2),
                 "net_amount": round(net_val, 2),
-                "reason": str(row.get(reason_col, "")).strip() if reason_col else "",
+                "reason": reason,
             }
             prev = by_code.get(code)
             if prev is None or abs(item["net_amount"]) > abs(prev["net_amount"]):

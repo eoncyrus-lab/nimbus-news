@@ -156,25 +156,18 @@ func (s *ScriptSource) FetchContext(parent context.Context) ([]*model.Message, e
 		content = ""
 	}
 
-	// ShortContent: 按 rune 截断，避免切坏多字节 UTF-8 中文
-	shortContent := title
-	if len([]rune(content)) > 80 {
-		shortContent = truncateRunes(content, 80)
-	} else if content != "" {
-		shortContent = title + " | " + content
-	}
-
+	// 结构化脚本报告（IsStructuredReport("script")==true）在企微走完整 markdown，
+	// 不设置 80 字截断的 ShortContent，避免 formatter 把整份报告覆盖成短摘。
 	msg := &model.Message{
-		Type:         model.TypeNews,
-		ID:           fmt.Sprintf("script_%s_%s", s.name, sha1Hex(outStr)[:12]),
-		Title:        title,
-		Content:      content,
-		ShortContent: shortContent,
-		Source:       s.name,
-		SourceType:   "script",
-		CreateTime:   time.Now(),
-		FetchTime:    time.Now(),
-		Tags:         []string{"script"},
+		Type:       model.TypeNews,
+		ID:         fmt.Sprintf("script_%s_%s", s.name, sha1Hex(outStr)[:12]),
+		Title:      title,
+		Content:    content,
+		Source:     s.name,
+		SourceType: "script",
+		CreateTime: time.Now(),
+		FetchTime:  time.Now(),
+		Tags:       []string{"script"},
 	}
 
 	pushed = true

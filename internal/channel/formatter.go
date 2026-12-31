@@ -244,13 +244,12 @@ func SanitizeText(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// DeduplicateContent 确保 content 不与 title 重复
+// DeduplicateContent 确保 content 不与 title 重复（每个分支命中即返回，避免二次/三次误切正文）
 func DeduplicateContent(title, content string) string {
 	if title == "" || content == "" {
 		return content
 	}
 
-	// 规范化用于比较
 	normalizedTitle := normalizeForCompare(title)
 	normalizedContent := normalizeForCompare(content)
 
@@ -259,31 +258,29 @@ func DeduplicateContent(title, content string) string {
 		return ""
 	}
 
-	// 2. content 以 title 开头（精确匹配）
-	if strings.HasPrefix(content, title) {
-		content = strings.TrimPrefix(content, title)
-		content = strings.TrimLeft(content, "：:。.,，\n\r\t -—|")
-		content = strings.TrimSpace(content)
+	trimLeadingSep := func(s string) string {
+		return strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(s), "：:。.,，\n\r\t -—|"))
 	}
 
-	// 3. content 以 title 开头（规范化比较，按字符位置剥离避免切坏多字节 UTF-8）
-	if strings.HasPrefix(normalizedContent, normalizedTitle) {
-		idx := findTitleEndIndex(content, title)
-		if idx > 0 && idx <= len(content) {
-			content = strings.TrimSpace(content[idx:])
-			content = strings.TrimLeft(content, "：:。.,，\n\r\t -—|")
+	// 2. content 以 title 开头（精确匹配）
+	if strings.HasPrefix(content, title) {
+		return trimLeadingSep(strings.TrimPrefix(content, title))
+	}
+
+	// 3. content 以 title 开头（规范化比较，按 rune 对齐边界切片）
+	if normalizedTitle != "" && strings.HasPrefix(normalizedContent, normalizedTitle) {
+		if idx := findTitleEndIndex(content, normalizedTitle); idx > 0 && idx <= len(content) {
+			return trimLeadingSep(content[idx:])
 		}
 	}
 
-	// 4. title 包含在 content 开头（模糊匹配，按 rune 取前 80% 避免切坏 UTF-8）
+	// 4. title 前 80% 包含在 content 开头（处理末尾标点/副标差异）
 	normTitleRunes := []rune(normalizedTitle)
 	if len(normTitleRunes) > 10 {
 		partialTitle := string(normTitleRunes[:len(normTitleRunes)*8/10])
 		if strings.HasPrefix(normalizedContent, partialTitle) {
-			idx := findTitleEndIndex(content, title)
-			if idx > 0 && idx < len(content) {
-				content = strings.TrimSpace(content[idx:])
-				content = strings.TrimLeft(content, "：:。.,，\n\r\t -—|")
+			if idx := findTitleEndIndex(content, partialTitle); idx > 0 && idx <= len(content) {
+				return trimLeadingSep(content[idx:])
 			}
 		}
 	}
@@ -408,26 +405,38 @@ func normalizeForCompare(text string) string {
 	return text
 }
 
-// findTitleEndIndex 找到 title 在 content 中的结束位置
-func findTitleEndIndex(content, title string) int {
-	// 简单实现：返回 title 长度
-	// 可以优化为更智能的匹配
-	if len(title) >= len(content) {
+var (
+	cleanSpaceRE   = regexp.MustCompile(`[ \t]+`)
+	cleanNewlineRE = regexp.MustCompile(`\n{3,}`)
+)
+
+// findTitleEndIndex 在 content 中按 rune 匹配 normalizedTarget（已小写、去空白/标点），
+// 返回匹配结束后的合法 UTF-8 字节下标，避免切坏多字节中文字符。
+func findTitleEndIndex(content, normalizedTarget string) int {
+	targetRunes := []rune(normalizedTarget)
+	if len(targetRunes) == 0 {
 		return 0
 	}
-	return len(title)
+	matched := 0
+	for byteIdx, r := range content {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) {
+			continue
+		}
+		if unicode.ToLower(r) != targetRunes[matched] {
+			return 0
+		}
+		matched++
+		if matched == len(targetRunes) {
+			return byteIdx + utf8.RuneLen(r)
+		}
+	}
+	return 0
 }
 
 // cleanWhitespace 清理多余空白
 func cleanWhitespace(text string) string {
-	// 合并连续空格
-	spaceRegex := regexp.MustCompile(`[ \t]+`)
-	text = spaceRegex.ReplaceAllString(text, " ")
-
-	// 合并连续换行（最多保留2个）
-	newlineRegex := regexp.MustCompile(`\n{3,}`)
-	text = newlineRegex.ReplaceAllString(text, "\n\n")
-
+	text = cleanSpaceRE.ReplaceAllString(text, " ")
+	text = cleanNewlineRE.ReplaceAllString(text, "\n\n")
 	return text
 }
 

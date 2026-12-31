@@ -81,7 +81,7 @@ func (e *NewsEngine) fetchAndDispatchGeneration(src source.Source, info newsSour
 		return false
 	}
 
-	digestBriefing := len(messages) > 0 && messages[0].GetStringMetadata("digest_lease_id") != ""
+	digestBriefing := hasDigestLease(messages)
 	// A leased briefing is only a successful source run after its rendered
 	// payload has been durably prepared for delivery.
 	if !digestBriefing {
@@ -108,20 +108,21 @@ func (e *NewsEngine) fetchAndDispatchGeneration(src source.Source, info newsSour
 	var allMessages []*model.Message
 	for _, oldMsg := range messages {
 		msg := &model.Message{
-			ID:         oldMsg.ID,
-			Type:       model.TypeNews,
-			Title:      oldMsg.Title,
-			Content:    oldMsg.Content,
-			Source:     oldMsg.Source,
-			SourceType: oldMsg.SourceType,
-			Link:       oldMsg.Link,
-			ImageURL:   oldMsg.ImageURL,
-			ImageURLs:  oldMsg.ImageURLs,
-			VideoURL:   oldMsg.VideoURL,
-			Tags:       oldMsg.Tags,
-			CreateTime: oldMsg.CreateTime,
-			FetchTime:  oldMsg.FetchTime,
-			Metadata:   oldMsg.Metadata,
+			ID:           oldMsg.ID,
+			Type:         model.TypeNews,
+			Title:        oldMsg.Title,
+			Content:      oldMsg.Content,
+			ShortContent: oldMsg.ShortContent,
+			Source:       oldMsg.Source,
+			SourceType:   oldMsg.SourceType,
+			Link:         oldMsg.Link,
+			ImageURL:     oldMsg.ImageURL,
+			ImageURLs:    oldMsg.ImageURLs,
+			VideoURL:     oldMsg.VideoURL,
+			Tags:         oldMsg.Tags,
+			CreateTime:   oldMsg.CreateTime,
+			FetchTime:    oldMsg.FetchTime,
+			Metadata:     oldMsg.Metadata,
 		}
 		allMessages = append(allMessages, msg)
 	}
@@ -150,8 +151,9 @@ func (e *NewsEngine) fetchAndDispatchGeneration(src source.Source, info newsSour
 	}
 
 	// A briefing containing a leased digest has already passed filtering and
-	// enhancement when its items were enqueued.
-	if allMessages[0].GetStringMetadata("digest_lease_id") != "" {
+	// enhancement when its items were enqueued. Check across all chunks because
+	// multi-chunk session briefings attach the lease to the chunk holding aggregate.
+	if hasDigestLease(allMessages) {
 		if e.router == nil {
 			err := fmt.Errorf("digest delivery router unavailable")
 			slog.Error("digest delivery preparation failed", "error", err)
@@ -282,6 +284,15 @@ func (e *NewsEngine) fetchAndDispatchGeneration(src source.Source, info newsSour
 	}
 
 	return true
+}
+
+func hasDigestLease(messages []*model.Message) bool {
+	for _, msg := range messages {
+		if msg != nil && msg.GetStringMetadata("digest_lease_id") != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func truncateRunesCore(s string, max int) string {

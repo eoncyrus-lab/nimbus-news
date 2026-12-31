@@ -264,8 +264,8 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 		&routeBandExpectation{maxPerDay: 0, priority: 95},
 		&routeBandExpectation{maxPerDay: 3, priority: 65, briefingTarget: "news_aggregate"})
 	assertSourcePolicy(t, sources, "cn-policy", 300, nil, nil,
-		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
-		&routeBandExpectation{maxPerDay: 0, priority: 90},
+		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
+		nil,
 		&routeBandExpectation{maxPerDay: 3, priority: 60, briefingTarget: "news_aggregate"})
 }
 

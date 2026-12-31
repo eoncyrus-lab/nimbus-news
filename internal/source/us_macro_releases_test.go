@@ -277,3 +277,24 @@ func TestUSMacroRenderSignalsSection(t *testing.T) {
 		t.Fatal("empty signals must not render section")
 	}
 }
+
+func TestUSMacroFormatUnitsAndFXCategory(t *testing.T) {
+	if got := formatMacroValue("TOTRESNS", 2957.8); got != "2.96万亿美元" {
+		t.Fatalf("TOTRESNS format = %q, want 2.96万亿美元", got)
+	}
+	if got := formatMacroValue("WALCL", 6758063); got != "6.76万亿美元" {
+		t.Fatalf("WALCL format = %q, want 6.76万亿美元", got)
+	}
+	s := &USMacroReportSource{}
+	pts := []*usMacroPoint{
+		{SeriesID: "TOTRESNS", NameCN: "银行储备金", Category: "流动性", Value: 2957.8},
+		{SeriesID: "DTWEXBGS", NameCN: "美元指数（广义）", Category: "汇率", Value: 127.45},
+	}
+	rendered := s.render(pts, nil, nil, nil, nil, "", "")
+	if !strings.Contains(rendered, "银行储备金 2.96万亿美元") {
+		t.Fatalf("missing formatted TOTRESNS:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "【汇率】美元指数（广义） 127.45") {
+		t.Fatalf("missing FX category DTWEXBGS:\n%s", rendered)
+	}
+}

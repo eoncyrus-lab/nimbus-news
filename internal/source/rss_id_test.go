@@ -3,8 +3,11 @@ package source
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	xhtml "golang.org/x/net/html"
 )
 
 // TestRSSMessageIDFallback 验证无 <guid> 时 ID 回退到 Link，避免所有条目落到同一哈希
@@ -189,5 +192,29 @@ func TestParseRSSTimeInLocation(t *testing.T) {
 	}
 	if !zoned.Equal(want) {
 		t.Fatalf("zoned got %v, want %v", zoned, want)
+	}
+}
+
+func TestExtractOfficialArticleTextSkipsNoscriptAndPrefersFedBody(t *testing.T) {
+	raw := `<html><body>
+<div id="content">
+  <div class="breadcrumb">Home News &amp; Events Press Releases</div>
+  <noscript><div class="js-disabled">Please enable JavaScript</div></noscript>
+  <div id="article">
+    <div class="col-xs-12 col-sm-8 col-md-8 heading">Heading</div>
+    <div class="col-xs-12 col-sm-8 col-md-8"><p>The Federal Reserve released the minutes of the FOMC meeting.</p></div>
+  </div>
+</div>
+</body></html>`
+	doc, err := xhtml.Parse(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := extractOfficialArticleText(doc)
+	if strings.Contains(got, "JavaScript") || strings.Contains(got, "Home News") {
+		t.Fatalf("unexpected chrome/noscript leaked into body: %q", got)
+	}
+	if !strings.Contains(got, "The Federal Reserve released the minutes") {
+		t.Fatalf("missing article body: %q", got)
 	}
 }

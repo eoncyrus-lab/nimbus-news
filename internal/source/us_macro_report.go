@@ -56,7 +56,7 @@ var usMacroMeta = map[string]usMacroSeriesMeta{
 	"M2SL":         {"M2 货币供应", "流动性", 1e3, 2, "万亿美元"}, // 十亿美元
 	"WALCL":        {"Fed 总资产", "流动性", 1e6, 2, "万亿美元"}, // 百万美元
 	"RRPONTSYD":    {"RRP 逆回购", "流动性", 1e3, 3, "万亿美元"}, // 十亿美元
-	"TOTRESNS":     {"银行储备金", "流动性", 1e6, 2, "万亿美元"},   // 百万美元
+	"TOTRESNS":     {"银行储备金", "流动性", 1e3, 2, "万亿美元"},   // 十亿美元（FRED TOTRESNS 单位为 Billions of Dollars）
 	"T10Y2Y":       {"10Y-2Y 利差", "利差", 1, 2, "个百分点"},
 	"T10Y3M":       {"10Y-3M 利差", "利差", 1, 2, "个百分点"},
 	"UNRATE":       {"失业率", "就业", 1, 2, "%"},
@@ -75,7 +75,7 @@ var usMacroMeta = map[string]usMacroSeriesMeta{
 	"CPILFESL":      {"核心 CPI", "通胀", 1, 1, "（指数）"},
 	"PCEPILFE":      {"核心 PCE", "通胀", 1, 1, "（指数）"},
 	"RSXFS":         {"零售销售(实际)", "经济", 1e6, 2, "万亿美元"}, // 百万美元
-	"ICSA":          {"初请失业金", "就业", 1e4, 1, "万人"},        // 千人
+	"ICSA":          {"初请失业金", "就业", 1e4, 1, "万人"},        // 人（FRED ICSA 单位为 Number）
 	// 劳动缺口 = JOLTS 职位空缺 - 失业人数(伪序列,由 fetchFREDAll 特殊计算)
 	"LABOR_GAP": {"劳动缺口(空缺-失业)", "就业", 10, 1, "万人"}, // 千→万除 10
 }
@@ -590,7 +590,7 @@ func (s *USMacroReportSource) render(points []*usMacroPoint, indices map[string]
 		for _, p := range points {
 			byCat[p.Category] = append(byCat[p.Category], p)
 		}
-		catOrder := []string{"利率", "流动性", "利差", "市场", "就业", "通胀", "经济", "商品", "其他"}
+		catOrder := []string{"利率", "流动性", "利差", "汇率", "市场", "就业", "通胀", "经济", "商品", "其他"}
 		b.WriteString("── FRED 关键指标 ──\n")
 		for _, cat := range catOrder {
 			pts, ok := byCat[cat]

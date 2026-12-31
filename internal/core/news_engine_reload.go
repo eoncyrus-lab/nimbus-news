@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Ricaardo/nimbus-os/datasources/market"
+	"github.com/Ricaardo/nimbus-os/news/internal/config"
 	"github.com/Ricaardo/nimbus-os/news/internal/digest"
 	"github.com/Ricaardo/nimbus-os/news/internal/llm"
 	"github.com/Ricaardo/nimbus-os/news/internal/source"
@@ -105,6 +107,16 @@ func (e *NewsEngine) constructSourceWithProvider(cfg SourceConfig, provider llm.
 	if provider != nil {
 		if settable, ok := src.(source.LLMSettable); ok {
 			settable.SetLLMProvider(provider)
+		}
+	}
+	if e.events != nil {
+		if setter, ok := src.(source.EventReaderSetter); ok {
+			setter.SetEventReader(e.events)
+		}
+	}
+	if e.marketService != nil {
+		if setter, ok := src.(interface{ SetMarketService(market.Service) }); ok {
+			setter.SetMarketService(e.marketService)
 		}
 	}
 	return src, nil
@@ -229,7 +241,7 @@ func (c *PreparedSourceChange) Activate() error {
 		delete(e.sourceDones, c.cfg.Name)
 	}
 	e.registerSourceHealth(c.cfg)
-	if sourceConfigEnabled(c.cfg) && e.running && (!c.existed || oldRunning) {
+	if sourceConfigEnabled(c.cfg) && e.running && e.runtimeRole() == config.RoleActive && (!c.existed || oldRunning) {
 		e.startSourceGoroutine(c.src, c.info, e.sourceGenerations[c.cfg.Name])
 	}
 	c.activated = true

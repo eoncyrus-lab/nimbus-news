@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -84,31 +86,66 @@ func (p *OpenAIProvider) ChatHeavy(ctx context.Context, messages []Message) (str
 	return respMsg.Content, nil
 }
 
+// supportsThinkingParam 仅 DeepSeek/Zhipu 等支持 thinking 字段的提供商发送该参数，
+// 避免标准 OpenAI 兼容端点因未知字段报 400。
+func (p *OpenAIProvider) supportsThinkingParam() bool {
+	prov := strings.ToLower(strings.TrimSpace(p.config.Provider))
+	return prov == "deepseek" || prov == "zhipu"
+}
+
+func (p *OpenAIProvider) postWithRetry(ctx context.Context, buildReq func() *resty.Request) (*resty.Response, error) {
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		resp, err := buildReq().SetContext(ctx).Post(p.config.APIURL + "/chat/completions")
+		if err == nil && !resp.IsError() {
+			return resp, nil
+		}
+		retryable := false
+		if err != nil {
+			lastErr = err
+			retryable = ctx.Err() == nil
+		} else {
+			lastErr = fmt.Errorf("LLM API error (%d): %s", resp.StatusCode(), resp.String())
+			retryable = resp.StatusCode() == http.StatusTooManyRequests || resp.StatusCode() >= 500
+		}
+		if !retryable || attempt == maxAttempts-1 {
+			return resp, lastErr
+		}
+		backoff := time.Duration(1<<attempt) * 500 * time.Millisecond
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return nil, lastErr
+}
+
 // chat 统一的非 thinking 对话调用
 func (p *OpenAIProvider) chat(ctx context.Context, model string, messages []Message, tools []map[string]interface{}) (*Message, error) {
 	reqBody := openAIRequest{
 		Model:    model,
 		Messages: messages,
 		Tools:    tools,
-		Thinking: &ThinkingParam{Type: "disabled"}, // non-thinking: 最快速度
+	}
+	if p.supportsThinkingParam() {
+		reqBody.Thinking = &ThinkingParam{Type: "disabled"}
 	}
 
 	var respBody openAIResponse
-
-	resp, err := p.client.R().
-		SetContext(ctx).
-		SetHeader("Authorization", "Bearer "+p.config.APIKey).
-		SetHeader("Content-Type", "application/json").
-		SetBody(reqBody).
-		SetResult(&respBody).
-		Post(p.config.APIURL + "/chat/completions")
-
+	_, err := p.postWithRetry(ctx, func() *resty.Request {
+		respBody = openAIResponse{}
+		return p.client.R().
+			SetHeader("Authorization", "Bearer "+p.config.APIKey).
+			SetHeader("Content-Type", "application/json").
+			SetBody(reqBody).
+			SetResult(&respBody)
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	if resp.IsError() {
-		return nil, fmt.Errorf("LLM API error: %s", resp.String())
 	}
 
 	if len(respBody.Choices) == 0 {
@@ -118,10 +155,15 @@ func (p *OpenAIProvider) chat(ctx context.Context, model string, messages []Mess
 	return &respBody.Choices[0].Message, nil
 }
 
-// Think 深度推理（使用 v4 thinking 模式）
+// Think 深度推理（使用 thinking 模式；若配置 thinking_mode == "disabled"，自动降级为 ChatHeavy 非思考模式）
 // mode: "thinking" / "thinking_max" / ""（空则走默认配置）
 // 返回: content(最终回答), thinkingTrace(推理过程), error
 func (p *OpenAIProvider) Think(ctx context.Context, messages []Message, mode string) (string, string, error) {
+	if strings.EqualFold(strings.TrimSpace(p.config.ThinkingMode), "disabled") || strings.EqualFold(strings.TrimSpace(mode), "disabled") {
+		content, err := p.ChatHeavy(ctx, messages)
+		return content, "", err
+	}
+
 	model := p.heavyModelOrDefault()
 	if mode == "" {
 		mode = p.config.ThinkingMode
@@ -130,10 +172,20 @@ func (p *OpenAIProvider) Think(ctx context.Context, messages []Message, mode str
 		}
 	}
 
-	reqBody := openAIRequest{
+	var body interface{} = openAIRequest{
 		Model:    model,
 		Messages: messages,
 		Thinking: &ThinkingParam{Type: "enabled"},
+	}
+	if !p.supportsThinkingParam() {
+		body = openAIRequest{Model: model, Messages: messages}
+	} else if mode == "thinking_max" {
+		body = map[string]interface{}{
+			"model":            model,
+			"messages":         messages,
+			"thinking":         map[string]string{"type": "enabled"},
+			"reasoning_effort": "max",
+		}
 	}
 
 	var respBody struct {
@@ -145,32 +197,16 @@ func (p *OpenAIProvider) Think(ctx context.Context, messages []Message, mode str
 		} `json:"choices"`
 	}
 
-	req := p.client.R().
-		SetContext(ctx).
-		SetHeader("Authorization", "Bearer "+p.config.APIKey).
-		SetHeader("Content-Type", "application/json").
-		SetBody(reqBody).
-		SetResult(&respBody)
-
-	// thinking_max: 加 reasoning_effort 顶层参数
-	if mode == "thinking_max" {
-		body := map[string]interface{}{
-			"model":            model,
-			"messages":         messages,
-			"thinking":         map[string]string{"type": "enabled"},
-			"reasoning_effort": "max",
-		}
-		req.SetBody(body)
-	}
-
-	resp, err := req.Post(p.config.APIURL + "/chat/completions")
-
+	_, err := p.postWithRetry(ctx, func() *resty.Request {
+		respBody.Choices = nil
+		return p.client.R().
+			SetHeader("Authorization", "Bearer "+p.config.APIKey).
+			SetHeader("Content-Type", "application/json").
+			SetBody(body).
+			SetResult(&respBody)
+	})
 	if err != nil {
 		return "", "", err
-	}
-
-	if resp.IsError() {
-		return "", "", fmt.Errorf("Think API error: %s", resp.String())
 	}
 
 	if len(respBody.Choices) == 0 {

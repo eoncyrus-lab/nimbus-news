@@ -47,6 +47,13 @@ func (s *MarketBriefingSource) sectionEnabled(name string) bool {
 
 const digestBriefingItemLimit = 12
 
+// SetMarketService 注入平台共享的带缓存行情服务（替代每源新建无缓存实例）
+func (s *MarketBriefingSource) SetMarketService(svc market.Service) {
+	if svc != nil {
+		s.marketService = svc
+	}
+}
+
 func (s *MarketBriefingSource) SetDigestStore(store digest.Store) {
 	s.digestStore = store
 }
@@ -199,8 +206,10 @@ func (s *MarketBriefingSource) fetchAggregate(parent context.Context) ([]*model.
 	if s.digestStore != nil {
 		var lease *digest.Lease
 		var err error
+		var topicAware bool
 		if topicStore, ok := s.digestStore.(digest.TopicStore); ok {
 			lease, err = topicStore.LeaseTopics(ctx, digest.NewsAggregate, digestBriefingItemLimit, 30*time.Minute)
+			topicAware = true
 		} else {
 			lease, err = s.digestStore.Lease(ctx, digest.NewsAggregate, digestBriefingItemLimit, 30*time.Minute)
 		}
@@ -208,7 +217,11 @@ func (s *MarketBriefingSource) fetchAggregate(parent context.Context) ([]*model.
 			return nil, fmt.Errorf("lease digest: %w", err)
 		}
 		if lease != nil {
-			summary = digest.RenderTopics(lease.Topics, digestBriefingItemLimit)
+			if topicAware {
+				summary = digest.RenderTopics(lease.Topics, digestBriefingItemLimit)
+			} else {
+				summary = digest.Render(lease.Items, digestBriefingItemLimit)
+			}
 			leaseID = lease.ID
 		}
 	}

@@ -123,7 +123,14 @@ func (w *WechatChannel) downloadImage(ctx context.Context, url string) ([]byte, 
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0")
-	resp, err := w.httpClient.Do(req)
+	client := *w.httpClient
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many image redirects")
+		}
+		return validateImageURL(req.URL.String())
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -286,37 +293,77 @@ func (w *WechatChannel) sendRequest(ctx context.Context, payload interface{}) er
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.webhook, bytes.NewBuffer(data))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := w.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
+	const maxRetries = 3
+	var lastErr error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.webhook, bytes.NewBuffer(data))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := w.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			if attempt < maxRetries-1 {
+				if werr := waitWechatBackoff(ctx, time.Duration(attempt+1)*500*time.Millisecond); werr != nil {
+					return werr
+				}
+				continue
+			}
+			return err
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if readErr != nil {
+			return fmt.Errorf("wechat response read: %w", readErr)
+		}
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("wechat response status: %d", resp.StatusCode)
+		if resp.StatusCode >= 500 {
+			lastErr = fmt.Errorf("wechat response status: %d", resp.StatusCode)
+			if attempt < maxRetries-1 {
+				if werr := waitWechatBackoff(ctx, time.Duration(attempt+1)*500*time.Millisecond); werr != nil {
+					return werr
+				}
+				continue
+			}
+			return lastErr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("wechat response status: %d", resp.StatusCode)
+		}
+		// 企业微信即使推送失败也返回 HTTP 200，真正的结果在 body 的 errcode 里。
+		var result struct {
+			ErrCode int    `json:"errcode"`
+			ErrMsg  string `json:"errmsg"`
+		}
+		if err := json.Unmarshal(body, &result); err != nil {
+			return fmt.Errorf("wechat response decode: %w (body=%s)", err, truncateForLog(body))
+		}
+		// 45009 = 接口频率超限，短暂退避重试
+		if result.ErrCode == 45009 && attempt < maxRetries-1 {
+			lastErr = fmt.Errorf("wechat api errcode=%d errmsg=%s", result.ErrCode, result.ErrMsg)
+			if werr := waitWechatBackoff(ctx, time.Duration(attempt+1)*time.Second); werr != nil {
+				return werr
+			}
+			continue
+		}
+		if result.ErrCode != 0 {
+			return fmt.Errorf("wechat api errcode=%d errmsg=%s", result.ErrCode, result.ErrMsg)
+		}
+		return nil
 	}
-	// 企业微信即使推送失败也返回 HTTP 200，真正的结果在 body 的 errcode 里：
-	// 不解析会把"被限流/内容超限/webhook 失效"当成发送成功，消息静默丢失。
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return fmt.Errorf("wechat response read: %w", err)
+	return lastErr
+}
+
+func waitWechatBackoff(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
-	var result struct {
-		ErrCode int    `json:"errcode"`
-		ErrMsg  string `json:"errmsg"`
-	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return fmt.Errorf("wechat response decode: %w (body=%s)", err, truncateForLog(body))
-	}
-	if result.ErrCode != 0 {
-		return fmt.Errorf("wechat api errcode=%d errmsg=%s", result.ErrCode, result.ErrMsg)
-	}
-	return nil
 }
 
 func truncateForLog(body []byte) string {

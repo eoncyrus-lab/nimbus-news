@@ -200,7 +200,8 @@ func (s *BoltStore) Cleanup() error {
 			for k, v := c.First(); k != nil; k, v = c.Next() {
 				expireTime := bytesToTime(v)
 				if expireTime.Before(time.Now()) {
-					keysToDelete = append(keysToDelete, k)
+					// 拷贝 key 切片：bbolt 游标返回的切片指向 mmap 页，Delete 可能触发页分裂使原切片失效。
+					keysToDelete = append(keysToDelete, append([]byte(nil), k...))
 				}
 			}
 			for _, k := range keysToDelete {

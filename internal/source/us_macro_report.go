@@ -37,6 +37,13 @@ func (s *USMacroReportSource) SetLLMProvider(p llm.Provider) {
 	s.llmProvider = p
 }
 
+// SetMarketService 注入平台共享的带缓存行情服务
+func (s *USMacroReportSource) SetMarketService(svc market.Service) {
+	if svc != nil {
+		s.marketService = svc
+	}
+}
+
 // FRED 指标中文名 + 分类
 type usMacroSeriesMeta struct {
 	NameCN   string
@@ -74,7 +81,7 @@ var usMacroMeta = map[string]usMacroSeriesMeta{
 	"BUFFETT_INDEX": {"巴菲特指标(市值/GDP)", "市场", 1, 1, "%"},
 	"CPILFESL":      {"核心 CPI", "通胀", 1, 1, "（指数）"},
 	"PCEPILFE":      {"核心 PCE", "通胀", 1, 1, "（指数）"},
-	"RSXFS":         {"零售销售(实际)", "经济", 1e6, 2, "万亿美元"}, // 百万美元
+	"RSXFS":         {"零售销售", "经济", 1e6, 2, "万亿美元"}, // 百万美元（名义零售销售，不含食品服务）
 	"ICSA":          {"初请失业金", "就业", 1e4, 1, "万人"},        // 人（FRED ICSA 单位为 Number）
 	// 劳动缺口 = JOLTS 职位空缺 - 失业人数(伪序列,由 fetchFREDAll 特殊计算)
 	"LABOR_GAP": {"劳动缺口(空缺-失业)", "就业", 10, 1, "万人"}, // 千→万除 10
@@ -118,6 +125,7 @@ func NewUSMacroReportSource(cfg Config) (Source, error) {
 // fedWatchResp fedwatch.py --json-only 输出结构。
 type fedWatchResp struct {
 	EFFR     float64 `json:"effr"`
+	Stale    *string `json:"stale,omitempty"`
 	Meetings []struct {
 		Date    string  `json:"date"`
 		Implied float64 `json:"implied"`
@@ -154,7 +162,7 @@ func (s *USMacroReportSource) fetchFedWatch(ctx context.Context) string {
 func renderFedWatch(resp fedWatchResp) string {
 	var parts []string
 	for _, m := range resp.Meetings[:min(4, len(resp.Meetings))] {
-		d := m.Date[5:]
+		d := shortMonthDay(m.Date)
 		switch {
 		case m.Probs.Cut >= 50:
 			parts = append(parts, fmt.Sprintf("%s 降息%.0f%%", d, m.Probs.Cut))
@@ -164,7 +172,18 @@ func renderFedWatch(resp fedWatchResp) string {
 			parts = append(parts, fmt.Sprintf("%s 按兵不动", d))
 		}
 	}
-	return "EFFR " + fmt.Sprintf("%.2f%%", resp.EFFR) + " | " + strings.Join(parts, " | ")
+	line := "EFFR " + fmt.Sprintf("%.2f%%", resp.EFFR) + " | " + strings.Join(parts, " | ")
+	if resp.Stale != nil && strings.TrimSpace(*resp.Stale) != "" {
+		line += fmt.Sprintf("（缓存 %s）", *resp.Stale)
+	}
+	return line
+}
+
+func shortMonthDay(dateStr string) string {
+	if len(dateStr) >= 5 {
+		return dateStr[len(dateStr)-5:]
+	}
+	return dateStr
 }
 
 func (s *USMacroReportSource) Name() string { return s.name }
@@ -286,15 +305,18 @@ type usMacroPoint struct {
 
 // Fetch 并发拉 FRED 所有指标 + 美股指数快照 + 流动性 + 渲染
 func (s *USMacroReportSource) Fetch() ([]*model.Message, error) {
-	// 美股也仅周一至周五 (美东周末 + US 节假日会关市, 但 FRED 数据
-	// 基本每周都有更新, 简化为排除周末)
-	w := time.Now().Weekday()
-	if w == time.Saturday || w == time.Sunday {
+	return s.FetchContext(context.Background())
+}
+
+// FetchContext 支持上层 ctx 级联取消。
+func (s *USMacroReportSource) FetchContext(parent context.Context) ([]*model.Message, error) {
+	// 按美东交易日排除周末（北京周六凌晨对应美东周五，应正常产出）
+	if !usWeekday(time.Now()) {
 		return nil, nil
 	}
 	// 顺序链最坏 ~190s:FRED 全量(~30s 慢日)+ 发布日历(~27s)+ fedwatch 脚本(90s)+ LLM(45s)。
 	// 90s 会在 LLM 前到期导致 AI 段静默丢失,放宽到 240s。
-	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 240*time.Second)
 	defer cancel()
 
 	// 并发拉 FRED
@@ -339,10 +361,17 @@ func (s *USMacroReportSource) fetchFREDAll(ctx context.Context) []*usMacroPoint 
 	out := make([]*usMacroPoint, 0, len(s.series))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8) // 限制 FRED 并发，避免突发 25+ 请求触发限流
 	for _, sid := range s.series {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
 			// 巴菲特指标:两个序列相除,不走普通观测路径
 			if id == "BUFFETT_INDEX" {
 				if pt := s.fetchBuffettIndex(ctx); pt != nil {
@@ -440,8 +469,8 @@ func (s *USMacroReportSource) fetchBuffettIndex(ctx context.Context) *usMacroPoi
 // computeBuffett 纯函数:equity/gdp 均为最新在前。
 // NCBEILQ027S 单位为百万美元,名义 GDP 为十亿美元 → equity 除 1000 对齐。
 func computeBuffett(equity, gdp []fredObs) *usMacroPoint {
-	e := latestNumeric(equity) / 1000
-	g := latestNumeric(gdp)
+	e, prevE := latestTwoPositive(equity)
+	g, prevG := latestTwoPositive(gdp)
 	if e <= 0 || g <= 0 {
 		return nil
 	}
@@ -449,25 +478,11 @@ func computeBuffett(equity, gdp []fredObs) *usMacroPoint {
 		SeriesID: "BUFFETT_INDEX",
 		NameCN:   "巴菲特指标(市值/GDP)",
 		Category: "市场",
-		Value:    e / g * 100,
+		Value:    (e / 1000) / g * 100,
 		Date:     time.Now().Format("2006-01-02"),
 	}
-	// 环比:跳过最新,取第二个有效值再算一次
-	prevE, prevG := 0.0, 0.0
-	for i := 1; i < len(equity); i++ {
-		if v, err := strconv.ParseFloat(equity[i].Value, 64); err == nil && v > 0 {
-			prevE = v
-			break
-		}
-	}
-	for i := 1; i < len(gdp); i++ {
-		if v, err := strconv.ParseFloat(gdp[i].Value, 64); err == nil && v > 0 {
-			prevG = v
-			break
-		}
-	}
 	if prevE > 0 && prevG > 0 {
-		prev := prevE / 1000 / prevG * 100
+		prev := (prevE / 1000) / prevG * 100
 		if prev != 0 {
 			pt.ChangePct = (pt.Value - prev) / prev * 100
 			pt.HasChange = true
@@ -491,10 +506,10 @@ func (s *USMacroReportSource) fetchLaborGap(ctx context.Context) *usMacroPoint {
 	return computeLaborGap(openings, unemployed)
 }
 
-// computeLaborGap 纯函数:缺口 = 最新空缺 - 最新失业(千),环比用各自第二新值。
+// computeLaborGap 纯函数:缺口 = 最新空缺 - 最新失业(千),环比用各自第二新有效值。
 func computeLaborGap(openings, unemployed []fredObs) *usMacroPoint {
-	o := latestNumeric(openings)
-	u := latestNumeric(unemployed)
+	o, prevO := latestTwoPositive(openings)
+	u, prevU := latestTwoPositive(unemployed)
 	if o <= 0 || u <= 0 {
 		return nil
 	}
@@ -504,19 +519,6 @@ func computeLaborGap(openings, unemployed []fredObs) *usMacroPoint {
 		Category: "就业",
 		Value:    o - u,
 		Date:     time.Now().Format("2006-01-02"),
-	}
-	prevO, prevU := 0.0, 0.0
-	for i := 1; i < len(openings); i++ {
-		if v, err := strconv.ParseFloat(openings[i].Value, 64); err == nil && v > 0 {
-			prevO = v
-			break
-		}
-	}
-	for i := 1; i < len(unemployed); i++ {
-		if v, err := strconv.ParseFloat(unemployed[i].Value, 64); err == nil && v > 0 {
-			prevU = v
-			break
-		}
 	}
 	if prevO > 0 && prevU > 0 {
 		prev := prevO - prevU
@@ -528,14 +530,26 @@ func computeLaborGap(openings, unemployed []fredObs) *usMacroPoint {
 	return pt
 }
 
-// latestNumeric 取最新一个可解析数值。
-func latestNumeric(obs []fredObs) float64 {
+// latestTwoPositive 跳过 "." 等无效行，返回最新两个不同日期的正数值。
+func latestTwoPositive(obs []fredObs) (latest, prev float64) {
+	var latestDate string
 	for _, o := range obs {
-		if v, err := strconv.ParseFloat(o.Value, 64); err == nil && v > 0 {
-			return v
+		v, err := strconv.ParseFloat(o.Value, 64)
+		if err != nil || v <= 0 {
+			continue
 		}
+		if latest == 0 {
+			latest = v
+			latestDate = o.Date
+			continue
+		}
+		if o.Date != "" && o.Date == latestDate {
+			continue
+		}
+		prev = v
+		break
 	}
-	return 0
+	return latest, prev
 }
 
 // fetchFREDObservations pulls the latest `limit` observations newest-first via
@@ -642,7 +656,7 @@ func (s *USMacroReportSource) render(points []*usMacroPoint, indices map[string]
 		b.WriteString("── 未来 7 天官方发布 ──\n")
 		var parts []string
 		for _, r := range releases {
-			parts = append(parts, fmt.Sprintf("%s %s", r.Date[5:], usMacroReleaseIDs[r.ReleaseID]))
+			parts = append(parts, fmt.Sprintf("%s %s", shortMonthDay(r.Date), usMacroReleaseIDs[r.ReleaseID]))
 		}
 		b.WriteString(strings.Join(parts, " | ") + "\n\n")
 	}
@@ -706,7 +720,7 @@ func (s *USMacroReportSource) renderShort(points []*usMacroPoint, indices map[st
 	if len(releases) > 0 {
 		var relParts []string
 		for _, r := range releases {
-			relParts = append(relParts, fmt.Sprintf("%s %s", r.Date[5:], usMacroReleaseIDs[r.ReleaseID]))
+			relParts = append(relParts, fmt.Sprintf("%s %s", shortMonthDay(r.Date), usMacroReleaseIDs[r.ReleaseID]))
 		}
 		b.WriteString("📅 未来发布: " + strings.Join(relParts, " | ") + "\n")
 	}

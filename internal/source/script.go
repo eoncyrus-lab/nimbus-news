@@ -1,16 +1,18 @@
 package source
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"github.com/Ricaardo/nimbus-os/news/internal/model"
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/Ricaardo/nimbus-os/news/internal/model"
 )
 
 // defaultScriptTimeout 脚本执行默认超时时间，防止挂起的脚本永久阻塞抓取协程
@@ -45,6 +47,9 @@ func NewScriptSource(cfg Config) (Source, error) {
 
 	// 解析命令和参数
 	parts := strings.Fields(command)
+	if len(parts) == 0 {
+		return nil, fmt.Errorf("script: command is required")
+	}
 
 	workDir := ""
 	if dir, ok := cfg.Options["work_dir"].(string); ok {
@@ -57,7 +62,7 @@ func NewScriptSource(cfg Config) (Source, error) {
 	}
 
 	timeout := defaultScriptTimeout
-	if v, ok := cfg.Options["timeout"].(int); ok && v > 0 {
+	if v := optionInt(cfg.Options, "timeout"); v > 0 {
 		timeout = time.Duration(v) * time.Second
 	}
 
@@ -76,7 +81,14 @@ func (s *ScriptSource) Type() string { return "script" }
 
 // Fetch 执行脚本并返回结果
 func (s *ScriptSource) Fetch() ([]*model.Message, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	return s.FetchContext(context.Background())
+}
+
+// FetchContext 执行脚本并返回结果，支持上层 ctx 级联取消。
+// 分离 stdout/stderr，避免脚本 stderr 警告（如 Python DeprecationWarning 或
+// econ_calendar 跳过提示）混入输出流劫持报告标题。
+func (s *ScriptSource) FetchContext(parent context.Context) ([]*model.Message, error) {
+	ctx, cancel := context.WithTimeout(parent, s.timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, s.command, s.args...)
@@ -84,19 +96,29 @@ func (s *ScriptSource) Fetch() ([]*model.Message, error) {
 		cmd.Dir = s.workDir
 	}
 
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
 	start := time.Now()
-	output, err := cmd.CombinedOutput()
+	err := cmd.Run()
 	duration := time.Since(start)
+	output := stdout.Bytes()
 	pushed := false
 	defer func() {
-		slog.Info("script executed", "source", s.name, "duration", duration, "output_bytes", len(output), "pushed", pushed)
+		slog.Info("script executed", "source", s.name, "duration", duration, "output_bytes", len(output), "stderr_bytes", stderr.Len(), "pushed", pushed)
 	}()
 
 	if err != nil {
+		combined := append(append([]byte{}, output...), stderr.Bytes()...)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("script %s timed out after %s: %w", s.name, s.timeout, ctx.Err())
 		}
-		return nil, fmt.Errorf("script %s failed: %w\noutput: %s", s.name, err, truncateOutput(output))
+		return nil, fmt.Errorf("script %s failed: %w\noutput: %s", s.name, err, truncateOutput(combined))
+	}
+
+	if stderr.Len() > 0 {
+		slog.Debug("script stderr", "source", s.name, "stderr", truncateOutput(stderr.Bytes()))
 	}
 
 	if !s.pushOutput {
@@ -108,8 +130,7 @@ func (s *ScriptSource) Fetch() ([]*model.Message, error) {
 		return nil, nil
 	}
 
-	// CombinedOutput 会把 stderr 诊断行(如 "[blockbeats] AI failed, ...")混入输出流。
-	// 跳过以 "[" 开头的诊断行,避免诊断文本成为报告标题。
+	// 兼容少数脚本把 "[tag] ..." 诊断行打印到 stdout 的情况
 	if strings.HasPrefix(outStr, "[") {
 		if rawLines := strings.Split(outStr, "\n"); len(rawLines) > 0 {
 			for len(rawLines) > 0 && strings.HasPrefix(strings.TrimSpace(rawLines[0]), "[") {
@@ -135,10 +156,10 @@ func (s *ScriptSource) Fetch() ([]*model.Message, error) {
 		content = ""
 	}
 
-	// ShortContent: 首行作为微信卡片摘要
+	// ShortContent: 按 rune 截断，避免切坏多字节 UTF-8 中文
 	shortContent := title
-	if len(content) > 80 {
-		shortContent = content[:80]
+	if len([]rune(content)) > 80 {
+		shortContent = truncateRunes(content, 80)
 	} else if content != "" {
 		shortContent = title + " | " + content
 	}

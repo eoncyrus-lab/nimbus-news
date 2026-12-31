@@ -91,7 +91,7 @@ func preMarketMeta(session string) preMarketSessionMeta {
 			session: "auction", emoji: "⏰", titleLabel: "集合竞价",
 			sectionLabel: "隔夜行情", aiLabel: "AI 竞价研判",
 			aiRole: "A 股竞价分析师", aiMaxWords: "200",
-			triggers: false,
+			triggers: true,
 		}
 	case "open":
 		return preMarketSessionMeta{
@@ -431,7 +431,7 @@ func (s *MarketBriefingSource) renderClosing(
 			if i >= 5 {
 				break
 			}
-			b.WriteString(fmt.Sprintf("🔥 %s (+%.2f%%)\n", sec.Name, sec.ChangePct))
+			b.WriteString(fmt.Sprintf("🔥 %s (%+.2f%%)\n", sec.Name, sec.ChangePct))
 			for j, l := range sec.Leaders {
 				if j >= 2 {
 					break
@@ -469,8 +469,8 @@ func (s *MarketBriefingSource) renderClosing(
 			if i >= 5 {
 				break
 			}
-			b.WriteString(fmt.Sprintf("• [%s] %s %+.2f%% 净%s%.1f亿",
-				st.Code, st.Name, st.ChangePct, netSign(st.NetAmount), st.NetAmount/1e8))
+			b.WriteString(fmt.Sprintf("• [%s] %s %+.2f%% 净%+.1f亿",
+				st.Code, st.Name, st.ChangePct, st.NetAmount/1e8))
 			if st.Reason != "" {
 				b.WriteString(" · " + st.Reason)
 			}
@@ -547,8 +547,8 @@ func (s *MarketBriefingSource) closingNarrative(
 		lines = append(lines, "热门板块: "+strings.Join(topSec, ", "))
 	}
 	if lhb != nil && len(lhb.Stocks) > 0 {
-		lines = append(lines, fmt.Sprintf("龙虎榜 Top: %s (净%s%.1f亿)",
-			lhb.Stocks[0].Name, netSign(lhb.Stocks[0].NetAmount), lhb.Stocks[0].NetAmount/1e8))
+		lines = append(lines, fmt.Sprintf("龙虎榜 Top: %s (净%+.1f亿)",
+			lhb.Stocks[0].Name, lhb.Stocks[0].NetAmount/1e8))
 	}
 	if cf != nil && cf.Margin != nil && cf.Margin.MarginBalance > 0 {
 		lines = append(lines, fmt.Sprintf("两融 %.0f亿 (%+.2f%%)",
@@ -802,11 +802,4 @@ type capitalFlowEveningReport struct {
 		Name      string  `json:"name"`
 		NetInflow float64 `json:"net_inflow"`
 	} `json:"main_capital_inflow"`
-}
-
-func netSign(v float64) string {
-	if v >= 0 {
-		return "+"
-	}
-	return "-"
 }

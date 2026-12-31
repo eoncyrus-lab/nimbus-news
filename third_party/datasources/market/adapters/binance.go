@@ -27,14 +27,18 @@ func (a *BinanceAdapter) SupportedTypes() []string {
 
 func (a *BinanceAdapter) CanHandle(symbol string) bool {
 	upper := strings.ToUpper(symbol)
+	// Yahoo 风格的 -USD / =F / =X 符号（如 BTC-USD）交由 Yahoo 处理，避免误拼成 BTCUSDUSDT
+	if strings.ContainsAny(upper, "-=") {
+		return false
+	}
 	// Binance 处理加密货币
 	if strings.HasSuffix(upper, "USDT") || strings.HasSuffix(upper, "BUSD") || strings.HasSuffix(upper, "BTC") {
 		return true
 	}
-	// 常见加密货币
+	// 常见加密货币精确匹配（避免误伤以 SOL/UNI/LINK 等开头的股票代码）
 	cryptoSymbols := []string{"BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "AVAX", "DOT", "MATIC", "LINK", "UNI", "ATOM", "LTC", "ETC"}
 	for _, crypto := range cryptoSymbols {
-		if upper == crypto || strings.HasPrefix(upper, crypto) {
+		if upper == crypto {
 			return true
 		}
 	}

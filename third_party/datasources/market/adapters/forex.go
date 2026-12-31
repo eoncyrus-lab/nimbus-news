@@ -65,6 +65,10 @@ func (a *ForexAdapter) GetQuote(ctx context.Context, symbol string) (*types.Mark
 		return nil, err
 	}
 
+	a.mu.RLock()
+	updatedAt := a.cachedAt
+	a.mu.RUnlock()
+
 	return &types.MarketQuote{
 		Symbol:        symbol,
 		Name:          fmt.Sprintf("%s/%s", from, to),
@@ -76,7 +80,7 @@ func (a *ForexAdapter) GetQuote(ctx context.Context, symbol string) (*types.Mark
 		Open:          0,
 		PrevClose:     0,
 		Volume:        0,
-		UpdateTime:    a.cachedAt,
+		UpdateTime:    updatedAt,
 		Currency:      to,
 		Exchange:      "FOREX",
 		AssetType:     AssetTypeForex,

@@ -848,8 +848,8 @@ func (s *DigestStore) ExpireDue(ctx context.Context) (digest.ExpiryResult, error
 				return err
 			}
 			if recoverExpiredLease(&item, now) {
+				// 租约过期回收回 Pending 属于正常恢复，不是终态丢失，不计入 result.Items。
 				changed = true
-				result.Items++
 			}
 			if terminalizeExpiredItem(&item, now) {
 				changed = true
@@ -872,6 +872,16 @@ func (s *DigestStore) ExpireDue(ctx context.Context) (digest.ExpiryResult, error
 				}
 				return processItem(id, raw)
 			})
+			if err == nil && !staleIndex {
+				err = forDueIndex(tx.Bucket([]byte(digestItemLeaseDueIndexBucket)), now, func(id []byte) error {
+					raw := itemsBucket.Get(id)
+					if raw == nil {
+						staleIndex = true
+						return nil
+					}
+					return processItem(id, raw)
+				})
+			}
 		}
 		if staleIndex {
 			useIndex = false
@@ -985,31 +995,22 @@ func (s *DigestStore) ListItems(ctx context.Context, filter digest.ItemFilter) (
 	}
 	now := s.now().UTC()
 	var items []digest.Item
-	err := s.updateDigest(func(tx *bolt.Tx) error {
+	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(digestBucketV1))
-		updates := make(map[string]digest.Item)
-		if err := b.ForEach(func(key, value []byte) error {
-			item, changed, err := decodeDigestItem(value, now)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(key, value []byte) error {
+			item, _, err := decodeDigestItem(value, now)
 			if err != nil {
 				return fmt.Errorf("decode digest item %q: %w", key, err)
-			}
-			if changed {
-				updates[string(key)] = item
 			}
 			if (filter.Briefing == "" || item.Briefing == filter.Briefing) &&
 				(filter.State == "" || item.State == filter.State) {
 				items = append(items, item)
 			}
 			return nil
-		}); err != nil {
-			return err
-		}
-		for key, item := range updates {
-			if err := putDigestItem(tx, []byte(key), item); err != nil {
-				return err
-			}
-		}
-		return nil
+		})
 	})
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].CreatedAt.Equal(items[j].CreatedAt) {

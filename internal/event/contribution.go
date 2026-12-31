@@ -120,4 +120,13 @@ func (e *Engine) prune(now time.Time) {
 			delete(e.decisions, id)
 		}
 	}
+	cutoffDate := cutoff.In(e.loc).Format("2006-01-02")
+	for key, stat := range e.stats {
+		if stat == nil || stat.Date < cutoffDate {
+			delete(e.stats, key)
+		}
+	}
+	if purger, ok := e.store.(interface{ PurgeExpired(time.Time) error }); ok {
+		_ = purger.PurgeExpired(now)
+	}
 }

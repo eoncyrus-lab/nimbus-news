@@ -38,7 +38,6 @@ type App struct {
 	listener net.Listener
 	server   *api.Server
 	stores   *bootstrap.Stores
-	marketDB *store.MarketDB
 	router   *core.Router
 	market   *market.CachedService
 	channels *channel.Manager
@@ -80,12 +79,8 @@ func New(options Options) (*App, error) {
 	channels := bootstrap.InitChannels(cfg)
 	// digest 送达的幂等记录必须落盘：崩溃重启后重投同一 sink 时要能识别出已送达。
 	channels.SetIdempotencyStore(stores.Store)
-	rawLLM, enhancer := bootstrap.InitLLM(cfg)
-	var llmProvider llm.Provider
-	if rawLLM != nil {
-		hotSwap := llm.NewHotSwapProvider(rawLLM)
-		llmProvider = hotSwap
-	}
+	// InitLLM 已将 provider 包装为 HotSwapProvider，与 enhancer 共享同一实例以支持热更新。
+	llmProvider, enhancer := bootstrap.InitLLM(cfg)
 	marketService := bootstrap.InitMarket(cfg, llmProvider, stores.Quote)
 	asyncHighScore := func(msg *model.Message) {
 		if score, ok := msg.GetMetadata("ai_score"); ok {
@@ -101,13 +96,12 @@ func New(options Options) (*App, error) {
 	if llmProvider != nil {
 		engine.InjectLLM(llmProvider)
 	}
+	if marketService != nil {
+		engine.InjectMarketService(marketService)
+	}
 
-	marketDB := bootstrap.InitMarketDB("data/market.db")
 	listener, err := net.Listen("tcp", options.ListenAddr)
 	if err != nil {
-		if marketDB != nil {
-			_ = marketDB.Close()
-		}
 		cleanup()
 		return nil, fmt.Errorf("platformapp: listen %q: %w", options.ListenAddr, err)
 	}
@@ -150,7 +144,7 @@ func New(options Options) (*App, error) {
 	}
 
 	app := &App{
-		listener: listener, server: server, stores: stores, marketDB: marketDB,
+		listener: listener, server: server, stores: stores,
 		router: router, market: marketService, channels: channels,
 		llm: llmProvider, options: options, role: role,
 	}
@@ -159,7 +153,9 @@ func New(options Options) (*App, error) {
 		if !router.Promote() {
 			return false
 		}
+		app.runMu.Lock()
 		app.role = config.RoleActive
+		app.runMu.Unlock()
 		return true
 	})
 	return app, nil
@@ -167,7 +163,12 @@ func New(options Options) (*App, error) {
 
 func (a *App) Addr() string { return a.listener.Addr().String() }
 
-func (a *App) isActive() bool { return a.role == "" || a.role == config.RoleActive }
+func (a *App) isActive() bool {
+	a.runMu.Lock()
+	role := a.role
+	a.runMu.Unlock()
+	return role == "" || role == config.RoleActive
+}
 
 // resolveRole 解析生效角色：环境变量优先（双实例共用配置时由宿主机注入）。
 func resolveRole(configured string) string {
@@ -233,9 +234,6 @@ func (a *App) Close() error {
 		}
 		if a.routerOn {
 			a.router.Stop()
-		}
-		if a.marketDB != nil {
-			errs = append(errs, a.marketDB.Close())
 		}
 		if a.stores != nil {
 			errs = append(errs, a.stores.Close())

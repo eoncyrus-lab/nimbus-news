@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ricaardo/nimbus-os/datasources/market"
 	"github.com/Ricaardo/nimbus-os/news/internal/config"
 	"github.com/Ricaardo/nimbus-os/news/internal/digest"
 	"github.com/Ricaardo/nimbus-os/news/internal/event"
@@ -80,6 +81,7 @@ type NewsEngine struct {
 	sourceGenerations   map[string]uint64
 	sourceGates         map[string]*sourceOperationGate
 	llmProvider         llm.Provider
+	marketService       market.Service
 	beforeSourceEffects func()
 
 	running    bool
@@ -266,6 +268,7 @@ func (e *NewsEngine) FetchOnly(ctx context.Context, name string) ([]*model.Messa
 		e.sourceMu.Unlock()
 		return nil, fmt.Errorf("source not found: %s", name)
 	}
+	srcGate := e.sourceGates[name]
 	var selected newsSourceInfo
 	for _, info := range e.sourceInfos {
 		if info.name == name {
@@ -279,10 +282,14 @@ func (e *NewsEngine) FetchOnly(ctx context.Context, name string) ([]*model.Messa
 	}
 
 	// 并发门:同一源同时只允许一个主动拉取(简报源含 LLM 调用与 digest 租约,
-	// 双跑会双倍消耗并争用租约)。与调度链路的 sourceGates 相互独立。
+	// 双跑会双倍消耗并争用租约)。同时持有 srcGate 读锁防止并发 RemoveSource/Reload 关闭源。
 	gate, _ := e.fetchGates.LoadOrStore(name, &sync.Mutex{})
 	gate.(*sync.Mutex).Lock()
 	defer gate.(*sync.Mutex).Unlock()
+	if srcGate != nil {
+		srcGate.mu.RLock()
+		defer srcGate.mu.RUnlock()
+	}
 
 	startTime := time.Now()
 	fetchCtx := ctx
@@ -385,6 +392,27 @@ func (e *NewsEngine) InjectLLM(provider llm.Provider) {
 	e.sourceMu.Unlock()
 	if count > 0 {
 		slog.Info("llm injected to sources", "count", count)
+	}
+}
+
+// InjectMarketService 向所有实现 SetMarketService 接口的源注入平台共享的带缓存行情服务。
+func (e *NewsEngine) InjectMarketService(svc market.Service) {
+	if svc == nil {
+		return
+	}
+	count := 0
+	e.sourceMu.Lock()
+	e.marketService = svc
+	for name, src := range e.sources {
+		if setter, ok := src.(interface{ SetMarketService(market.Service) }); ok {
+			setter.SetMarketService(svc)
+			count++
+			slog.Debug("market service injected", "source", name)
+		}
+	}
+	e.sourceMu.Unlock()
+	if count > 0 {
+		slog.Info("market service injected to sources", "count", count)
 	}
 }
 
@@ -509,9 +537,6 @@ func (e *NewsEngine) Stop() {
 	if cancel != nil {
 		cancel()
 	}
-	if e.asyncEval != nil {
-		e.asyncEval.Stop()
-	}
 
 	directDone := make(chan struct{})
 	go func() {
@@ -540,8 +565,12 @@ func (e *NewsEngine) Stop() {
 	e.directMu.Unlock()
 
 	// Direct recovery is part of the main group. Guarantee the drain before
-	// closing sources so Router.Stop can safely close channels and storage next.
+	// stopping asyncEval and closing sources so no goroutine can Submit() to a
+	// closed queue or access closed channels/BoltDB.
 	e.wg.Wait()
+	if e.asyncEval != nil {
+		e.asyncEval.Stop()
+	}
 	for _, src := range sources {
 		closeSource(src)
 	}

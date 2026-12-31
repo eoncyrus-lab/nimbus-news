@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Ricaardo/nimbus-os/news/internal/channel"
@@ -15,6 +16,8 @@ import (
 // Router 消息路由器
 // 负责协调新闻推送和用户消息的路由
 type Router struct {
+	mu           sync.Mutex
+	stopped      bool
 	channels     *channel.Manager
 	newsEngine   *NewsEngine
 	digestWorker *digestDeliveryWorker
@@ -70,7 +73,9 @@ func (r *Router) isActive() bool {
 
 // Promote 人工把 standby 提升为 active：启动源调度与 digest 投递。
 func (r *Router) Promote() bool {
-	if r.newsEngine == nil || !r.newsEngine.Promote() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped || r.ctx == nil || r.newsEngine == nil || !r.newsEngine.Promote() {
 		return false
 	}
 	if r.digestWorker != nil {
@@ -82,6 +87,10 @@ func (r *Router) Promote() bool {
 
 // Stop 停止路由器
 func (r *Router) Stop() {
+	r.mu.Lock()
+	r.stopped = true
+	r.mu.Unlock()
+
 	slog.Info("router stopping")
 
 	// 停止新闻引擎

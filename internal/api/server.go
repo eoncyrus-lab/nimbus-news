@@ -33,6 +33,7 @@ import (
 // Server API 服务器
 type Server struct {
 	router           *gin.Engine
+	stateMu          sync.RWMutex
 	server           *http.Server
 	configManager    *config.ConfigManager
 	channelManager   *channel.Manager
@@ -193,8 +194,8 @@ func adminSecurity(c *gin.Context) {
 	}
 
 	// 双实例/隧道场景下 RemoteAddr 永远是 127.0.0.1，loopback 不构成认证。
-	// 配置了 NIMBUS_ADMIN_TOKEN 后，除本机浏览器 UI（可信 Origin）外一律要求令牌。
-	if token := os.Getenv("NIMBUS_ADMIN_TOKEN"); token != "" && !adminTokenValid(c.Request, token) && origin == "" {
+	// 配置了 NIMBUS_ADMIN_TOKEN 后，所有管理路径一律要求令牌（禁止通过伪造 Origin 绕过）。
+	if token := os.Getenv("NIMBUS_ADMIN_TOKEN"); token != "" && !adminTokenValid(c.Request, token) {
 		c.Header("WWW-Authenticate", `Bearer realm="nimbus-admin"`)
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "admin token required"})
 		return
@@ -222,14 +223,14 @@ func adminTokenValid(r *http.Request, token string) bool {
 
 func setCORSPreflightHeaders(c *gin.Context) {
 	c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
+	c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Admin-Token")
 	c.Header("Access-Control-Max-Age", strconv.Itoa(int((12 * time.Hour).Seconds())))
 }
 
 func isAdminPath(path string) bool {
 	for _, prefix := range []string{
-		"/api/config", "/api/llm", "/api/channels", "/api/sources",
-		"/api/keys", "/api/discord", "/api/digest", "/api/debug",
+		"/api/config", "/api/channels", "/api/sources",
+		"/api/digest", "/api/store", "/api/macro",
 		"/api/status", "/api/schedule", "/api/runtime",
 	} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
@@ -405,8 +406,11 @@ func (s *Server) Serve(listener net.Listener) error {
 	if listener == nil {
 		return fmt.Errorf("api: listener is required")
 	}
-	s.server = &http.Server{Addr: listener.Addr().String(), Handler: s.router}
-	return s.server.Serve(listener)
+	srv := &http.Server{Addr: listener.Addr().String(), Handler: s.router}
+	s.stateMu.Lock()
+	s.server = srv
+	s.stateMu.Unlock()
+	return srv.Serve(listener)
 }
 
 // Mount exposes an additional handler below prefix on the same listener.
@@ -416,10 +420,13 @@ func (s *Server) Mount(prefix string, handler http.Handler) {
 
 // Stop 停止 API 服务器
 func (s *Server) Stop() error {
-	if s.server != nil {
+	s.stateMu.RLock()
+	srv := s.server
+	s.stateMu.RUnlock()
+	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return s.server.Shutdown(ctx)
+		return srv.Shutdown(ctx)
 	}
 	return nil
 }
@@ -462,10 +469,10 @@ func (s *Server) healthCheck(c *gin.Context) {
 }
 
 func digestDeliveryHealth(snapshot core.DigestDeliverySnapshot, now time.Time) (string, int, string) {
-	if recentDigestTerminal(snapshot.LastDeadlineExpiry, now) {
+	if recentDigestTerminal(snapshot.LastDeadlineExpiry, now) && !digestRecoveredAfter(snapshot, snapshot.LastDeadlineExpiry) {
 		return "unhealthy", http.StatusServiceUnavailable, "delivery_deadline_expired"
 	}
-	if recentDigestTerminal(snapshot.LastMaxAttemptExpiry, now) {
+	if recentDigestTerminal(snapshot.LastMaxAttemptExpiry, now) && !digestRecoveredAfter(snapshot, snapshot.LastMaxAttemptExpiry) {
 		return "unhealthy", http.StatusServiceUnavailable, "delivery_max_attempts"
 	}
 	for _, sink := range snapshot.Sinks {
@@ -506,6 +513,23 @@ func digestIntakeOlderThan(stats digest.Stats, now time.Time, age time.Duration)
 
 func recentDigestTerminal(at, now time.Time) bool {
 	return !at.IsZero() && !at.After(now) && now.Sub(at) <= digestTerminalHealthWindow
+}
+
+// digestRecoveredAfter 判断自某次历史终态失效之后，所有活跃渠道是否都已清空积压、
+// 连续失败归零且至少完成过一次更新的成功投递；满足则解除 24h 假红锁死。
+func digestRecoveredAfter(snapshot core.DigestDeliverySnapshot, terminalAt time.Time) bool {
+	if terminalAt.IsZero() || len(snapshot.Sinks) == 0 || snapshot.ConsecutiveFailures > 0 {
+		return false
+	}
+	for _, sink := range snapshot.Sinks {
+		if sink.Pending > 0 || sink.ConsecutiveFailures > 0 {
+			return false
+		}
+		if sink.LastSuccess.IsZero() || !sink.LastSuccess.After(terminalAt) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) digestAdmin(c *gin.Context) digest.AdminStore {
@@ -814,6 +838,9 @@ func restartRequiredSections(current, next *config.PlatformConfig) []string {
 	}
 	if !reflect.DeepEqual(current.Runtime, next.Runtime) {
 		sections = append(sections, "runtime")
+	}
+	if !reflect.DeepEqual(current.Events, next.Events) {
+		sections = append(sections, "events")
 	}
 	return sections
 }
@@ -1426,7 +1453,7 @@ func (s *Server) updateFiltersConfig(c *gin.Context) {
 	}
 
 	if err := s.configManager.UpdateFilters(filters); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(configErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -1447,7 +1474,7 @@ func (s *Server) updateHealthConfig(c *gin.Context) {
 	}
 
 	if err := s.configManager.UpdateSourceHealth(health); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(configErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -1477,7 +1504,9 @@ func (s *Server) SetRuntimeRole(role string) {
 	if role == "" {
 		role = config.RoleActive
 	}
+	s.stateMu.Lock()
 	s.runtimeRole = role
+	s.stateMu.Unlock()
 }
 
 // SetStoreSnapshotter 注入 owner-mediated Bolt 快照；运行中复制 db 文件不可靠，
@@ -1501,10 +1530,13 @@ func (s *Server) snapshotStore(c *gin.Context) {
 func (s *Server) SetPromoteFunc(fn func() bool) { s.promoteRuntime = fn }
 
 func (s *Server) role() string {
-	if s.runtimeRole == "" {
+	s.stateMu.RLock()
+	role := s.runtimeRole
+	s.stateMu.RUnlock()
+	if role == "" {
 		return config.RoleActive
 	}
-	return s.runtimeRole
+	return role
 }
 
 func (s *Server) getRuntime(c *gin.Context) {
@@ -1525,13 +1557,17 @@ func (s *Server) promoteRuntimeHandler(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "promotion failed"})
 		return
 	}
-	s.runtimeRole = config.RoleActive
+	s.SetRuntimeRole(config.RoleActive)
 	c.JSON(http.StatusOK, gin.H{"role": config.RoleActive})
 }
 
 func (s *Server) triggerSource(c *gin.Context) {
 	if s.role() != config.RoleActive {
 		c.JSON(http.StatusForbidden, gin.H{"error": "only the active instance may trigger sources", "role": s.role()})
+		return
+	}
+	if s.newsEngine == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "news engine not available"})
 		return
 	}
 	name := c.Param("name")

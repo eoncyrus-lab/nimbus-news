@@ -114,8 +114,8 @@ func (d *DiscordChannel) Send(ctx context.Context, msg *model.Message) error {
 			if threadName == "" {
 				threadName = msg.Source
 			}
-			if len(threadName) > 100 {
-				threadName = threadName[:97] + "..."
+			if runes := []rune(threadName); len(runes) > 100 {
+				threadName = string(runes[:97]) + "..."
 			}
 			payload["thread_name"] = threadName
 		}
@@ -160,6 +160,8 @@ func (d *DiscordChannel) Reply(ctx context.Context, _ string, reply *model.Messa
 
 func sourceMeta(sourceType string) (color int, emoji string) {
 	switch sourceType {
+	case "session":
+		return 0x2ECC71, ""
 	case "market-briefing":
 		return 0x2ECC71, "🌅"
 	case "us-macro-report":
@@ -186,6 +188,7 @@ func (d *DiscordChannel) buildDiscordEmbeds(msg *model.Message) []*discordEmbed 
 		if i > 0 {
 			cp.Title = ""
 			cp.URL = ""
+			cp.Image = nil
 			cp.Fields = nil
 			cp.Footer = nil
 		}
@@ -366,6 +369,7 @@ func (d *DiscordChannel) sendRequest(ctx context.Context, rawURL string, payload
 	}
 
 	const maxRetries = 3
+	var lastErr error
 	for i := 0; i < maxRetries; i++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewBuffer(data))
 		if err != nil {
@@ -374,6 +378,13 @@ func (d *DiscordChannel) sendRequest(ctx context.Context, rawURL string, payload
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := d.httpClient.Do(req)
 		if err != nil {
+			lastErr = err
+			if i < maxRetries-1 {
+				if werr := waitForContext(ctx, time.Duration(i+1)*500*time.Millisecond); werr != nil {
+					return werr
+				}
+				continue
+			}
 			return err
 		}
 		body, _ := io.ReadAll(resp.Body)
@@ -393,7 +404,15 @@ func (d *DiscordChannel) sendRequest(ctx context.Context, rawURL string, payload
 					sleepDuration = 5 * time.Second
 				}
 			}
+			lastErr = fmt.Errorf("discord rate limited (429)")
 			if err := waitForContext(ctx, sleepDuration); err != nil {
+				return err
+			}
+			continue
+		}
+		if resp.StatusCode >= 500 && i < maxRetries-1 {
+			lastErr = fmt.Errorf("discord response status: %d, body: %s", resp.StatusCode, string(body))
+			if err := waitForContext(ctx, time.Duration(i+1)*500*time.Millisecond); err != nil {
 				return err
 			}
 			continue
@@ -401,6 +420,9 @@ func (d *DiscordChannel) sendRequest(ctx context.Context, rawURL string, payload
 		return fmt.Errorf("discord response status: %d, body: %s", resp.StatusCode, string(body))
 	}
 
+	if lastErr != nil {
+		return fmt.Errorf("discord send failed after %d retries: %w", maxRetries, lastErr)
+	}
 	return fmt.Errorf("discord rate limit exceeded after %d retries", maxRetries)
 }
 

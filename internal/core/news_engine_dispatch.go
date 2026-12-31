@@ -225,7 +225,7 @@ func (e *NewsEngine) fetchAndDispatchGeneration(src source.Source, info newsSour
 		passedChannels := make([]string, 0, len(channelsForMsg))
 		for _, chName := range channelsForMsg {
 			shouldFilter := e.filters != nil && e.filters.ShouldFilter(src.Name(), chName, oldMsg)
-			slog.Debug("filter check", "source", src.Name(), "channel", chName, "should_filter", shouldFilter, "title", msg.Title[:min(30, len(msg.Title))])
+			slog.Debug("filter check", "source", src.Name(), "channel", chName, "should_filter", shouldFilter, "title", truncateRunesCore(msg.Title, 30))
 			if !shouldFilter {
 				passedChannels = append(passedChannels, chName)
 			}
@@ -273,10 +273,22 @@ func (e *NewsEngine) fetchAndDispatchGeneration(src source.Source, info newsSour
 				e.asyncEval.Submit(msg)
 			}
 
-			time.Sleep(150 * time.Millisecond)
+			select {
+			case <-effectCtx.Done():
+				return true
+			case <-time.After(150 * time.Millisecond):
+			}
 		}
 	}
 
 	return true
+}
+
+func truncateRunesCore(s string, max int) string {
+	r := []rune(s)
+	if max <= 0 || len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }
 

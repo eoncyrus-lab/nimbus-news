@@ -38,13 +38,15 @@ func InitChannels(cfg *config.PlatformConfig) *channel.Manager {
 	return mgr
 }
 
-// InitLLM initializes the LLM provider and enhancer.
+// InitLLM initializes the LLM provider (wrapped in HotSwapProvider) and enhancer.
+// NewsEnhancer shares the same HotSwapProvider so hot config reloads update
+// both report narratives and news translation/enhancement atomically.
 func InitLLM(cfg *config.PlatformConfig) (llm.Provider, *llm.NewsEnhancer) {
 	if cfg.LLM.APIKey == "" {
 		return nil, nil
 	}
 
-	provider := llm.NewOpenAIProvider(llm.Config{
+	raw := llm.NewOpenAIProvider(llm.Config{
 		Provider:     cfg.LLM.Provider,
 		APIURL:       cfg.LLM.APIURL,
 		APIKey:       cfg.LLM.APIKey,
@@ -52,6 +54,7 @@ func InitLLM(cfg *config.PlatformConfig) (llm.Provider, *llm.NewsEnhancer) {
 		HeavyModel:   cfg.LLM.HeavyModel,
 		ThinkingMode: cfg.LLM.ThinkingMode,
 	})
+	provider := llm.NewHotSwapProvider(raw)
 
 	enhancer := llm.NewNewsEnhancer(provider, llm.EnhancerConfig{
 		Enabled:    cfg.LLM.Enhance.Enabled,

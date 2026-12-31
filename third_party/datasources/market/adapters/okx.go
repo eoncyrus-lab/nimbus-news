@@ -27,14 +27,16 @@ func (a *OKXAdapter) SupportedTypes() []string {
 
 func (a *OKXAdapter) CanHandle(symbol string) bool {
 	upper := strings.ToUpper(symbol)
-	// OKX 处理加密货币
+	// OKX 处理标准交易对（如 BTC-USDT）或常见币种精确匹配，不拦截 Yahoo 的 BTC-USD
 	if strings.HasSuffix(upper, "USDT") || strings.HasSuffix(upper, "USDC") {
 		return true
 	}
-	// 常见加密货币
+	if strings.ContainsAny(upper, "-=") {
+		return false
+	}
 	cryptoSymbols := []string{"BTC", "ETH", "OKB", "SOL", "XRP", "DOGE", "ADA", "AVAX", "DOT", "MATIC"}
 	for _, crypto := range cryptoSymbols {
-		if upper == crypto || strings.HasPrefix(upper, crypto) {
+		if upper == crypto {
 			return true
 		}
 	}

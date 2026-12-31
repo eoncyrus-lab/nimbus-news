@@ -233,8 +233,8 @@ func (e *Engine) Observe(ctx context.Context, sourceName string, msg *model.Mess
 	titleCore := TitleCore(msg.Title)
 	if titleCore == "" {
 		titleCore = TitleCore(msg.Content)
-		if len(titleCore) > 120 {
-			titleCore = titleCore[:120]
+		if runes := []rune(titleCore); len(runes) > 120 {
+			titleCore = string(runes[:120])
 		}
 	}
 	canonical := CanonicalURL(msg.Link)
@@ -462,7 +462,11 @@ func (e *Engine) attachThreadLocked(story *Story, now time.Time) string {
 	}
 	key := entity + "|" + story.Class
 	if entity == "" {
-		key = story.TitleCore[:minInt(24, len(story.TitleCore))] + "|" + story.Class
+		coreRunes := []rune(story.TitleCore)
+		if len(coreRunes) > 24 {
+			coreRunes = coreRunes[:24]
+		}
+		key = string(coreRunes) + "|" + story.Class
 	}
 	for _, thread := range e.threads {
 		if thread.Key != key || now.Sub(thread.LastSeen) > e.threadWindow() {
@@ -493,7 +497,7 @@ func (e *Engine) persistLocked(story *Story, decision *Decision) error {
 		return err
 	}
 	if story.CanonicalURL != "" {
-		_ = e.store.Put(stateBucket, "url:"+story.CanonicalURL, []byte(story.ID), e.storyWindow())
+		_ = PutState(e.store, stateBucket, "url:"+story.CanonicalURL, story.ID, e.storyWindow())
 	}
 	if thread := e.threads[story.ThreadID]; thread != nil {
 		if err := PutState(e.store, threadBucket, thread.ID, thread, e.retention()); err != nil {

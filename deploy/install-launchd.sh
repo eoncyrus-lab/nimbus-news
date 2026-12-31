@@ -17,12 +17,17 @@ fi
 
 # 与 launch-mac.sh 一致：NIMBUS_CONFIG 可写在 .env 里。
 if [ -f "$ROOT/.env" ]; then
+    PERM="$(stat -f '%Lp' "$ROOT/.env" 2>/dev/null || echo '')"
+    if [ -n "$PERM" ] && [ "$PERM" != "600" ]; then
+        echo "WARN: $ROOT/.env 权限为 $PERM，建议执行 chmod 600 $ROOT/.env 保护密钥" >&2
+    fi
     set -a
     # shellcheck disable=SC1091
     . "$ROOT/.env"
     set +a
 fi
 CONFIG="${NIMBUS_CONFIG:-config.platform.yaml}"
+API_PORT="${BACKEND_API_PORT:-8081}"
 
 [ -x "$ROOT/bin/platform" ] || { echo "ERROR: 先构建 $ROOT/bin/platform（make build-native）" >&2; exit 1; }
 [ -f "$ROOT/$CONFIG" ] || { echo "ERROR: 缺少 $ROOT/$CONFIG，先运行 make init" >&2; exit 1; }
@@ -31,7 +36,12 @@ if [ ! -d "$ROOT/.venv" ] && [ ! -d "$ROOT/venv" ]; then
 fi
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 
-sed -e "s|__ROOT__|$ROOT|g" -e "s|__HOME__|$HOME|g" "$TEMPLATE" > "$TARGET"
+ROOT="$ROOT" HOME="$HOME" python3 -c '
+import os, pathlib
+tpl = pathlib.Path("'"$TEMPLATE"'").read_text(encoding="utf-8")
+tpl = tpl.replace("__ROOT__", os.environ["ROOT"]).replace("__HOME__", os.environ["HOME"])
+pathlib.Path("'"$TARGET"'").write_text(tpl, encoding="utf-8")
+'
 plutil -lint "$TARGET" >/dev/null || { echo "ERROR: 渲染出的 plist 不合法：$TARGET" >&2; exit 1; }
 
 # 先卸载旧实例再加载，避免 kickstart 沿用旧环境
@@ -43,7 +53,7 @@ echo "配置：$ROOT/$CONFIG（角色默认 active 长期推送，可在 .env �
 # 给进程启动留出时间；只做提示，不影响已完成的安装。
 ready=0
 for _ in $(seq 1 10); do
-    if curl -sf -m 2 http://127.0.0.1:8081/api/health/live >/dev/null 2>&1; then
+    if curl -sf -m 2 "http://127.0.0.1:${API_PORT}/api/health/live" >/dev/null 2>&1; then
         ready=1
         break
     fi

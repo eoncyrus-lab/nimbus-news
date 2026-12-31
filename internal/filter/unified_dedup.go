@@ -100,10 +100,14 @@ func NewUnifiedDedup(s store.Store, cfg UnifiedDedupConfig) (*UnifiedDedup, erro
 		}
 	}
 
-	if cfg.Semantic.Enabled {
-		u.cache = newNewsCache(cfg.Semantic.CacheSize)
+	// 只要启用了语义去重或配置了跨源去重组，stage2 contentFingerprint 都会调用 seg.Cut，
+	// 必须加载分词词典，否则 semantic.enabled=false 时 u.seg.Dict 为 nil 直接 panic。
+	if cfg.Semantic.Enabled || len(cfg.DedupGroups) > 0 {
 		_ = u.seg.LoadDict("zh") // load Chinese dict; non-fatal for English content
 		_ = u.seg.LoadDict()     // also load default dict
+	}
+	if cfg.Semantic.Enabled {
+		u.cache = newNewsCache(cfg.Semantic.CacheSize)
 	}
 
 	return u, nil

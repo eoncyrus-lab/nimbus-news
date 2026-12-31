@@ -20,8 +20,8 @@ NC     := \033[0m
 
 CONFIG ?= config.platform.yaml
 ENV_FILE ?= .env
-# 固定 3.12：3.14 上 akshare 等包无预编译 wheel，且不绑定系统 python3 的浮动版本
-PYTHON ?= python3.12
+# 默认使用 python3（要求 >= 3.10），也可通过 make python-deps PYTHON=python3.12 指定
+PYTHON ?= python3
 API_URL ?= http://127.0.0.1:8081
 MAC_LABEL := com.news.platform
 ADMIN_AUTH := $(if $(NIMBUS_ADMIN_TOKEN),-H "Authorization: Bearer $(NIMBUS_ADMIN_TOKEN)")
@@ -119,15 +119,22 @@ health:
 	@echo "就绪:"
 	@curl -s -m 5 $(API_URL)/api/health || true
 
-# 运行中直接 tar db 文件可能拿到撕裂副本，必须走进程内快照接口。
+# 运行中直接 tar db 文件可能拿到撕裂副本，必须走进程内快照接口（自动加载 .env 中的 NIMBUS_ADMIN_TOKEN，保留近 14 份）。
 backup:
 	@mkdir -p $(BACKUP_DIR)
-	@curl -sf -m 60 $(ADMIN_AUTH) -X POST $(API_URL)/api/store/snapshot -o $(BACKUP_DIR)/platform_$(TIMESTAMP).db
-	@test -s $(BACKUP_DIR)/platform_$(TIMESTAMP).db && echo "$(GREEN)✓ 快照: $(BACKUP_DIR)/platform_$(TIMESTAMP).db$(NC)"
+	@bash -ec 'if [ -f "$(ENV_FILE)" ]; then set -a; source "$(ENV_FILE)"; set +a; fi; \
+	  auth=(); if [ -n "$${NIMBUS_ADMIN_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $$NIMBUS_ADMIN_TOKEN"); fi; \
+	  curl -sf -m 60 "$${auth[@]}" -X POST "$(API_URL)/api/store/snapshot" -o "$(BACKUP_DIR)/platform_$(TIMESTAMP).db"; \
+	  test -s "$(BACKUP_DIR)/platform_$(TIMESTAMP).db"; \
+	  ls -1t "$(BACKUP_DIR)"/platform_*.db 2>/dev/null | tail -n +15 | xargs -r rm -f 2>/dev/null || true'
+	@echo "$(GREEN)✓ 快照: $(BACKUP_DIR)/platform_$(TIMESTAMP).db$(NC)"
 
 restore:
-	@if [ -z "$(FILE)" ]; then echo "$(RED)请指定备份文件: make restore FILE=backups/platform_xxx.db$(NC)"; exit 1; fi
-	@if pgrep -f "bin/platform" >/dev/null; then echo "$(RED)先停止平台进程再恢复$(NC)"; exit 1; fi
+	@if [ -z "$(FILE)" ] || [ ! -s "$(FILE)" ]; then echo "$(RED)请指定有效备份文件: make restore FILE=backups/platform_xxx.db$(NC)"; exit 1; fi
+	@if launchctl print gui/$$(id -u)/$(MAC_LABEL) >/dev/null 2>&1 || pgrep -f "bin/platform" >/dev/null; then \
+	  echo "$(RED)请先停止 launchd 服务再恢复（make uninstall-mac 或 launchctl bootout）$(NC)"; exit 1; \
+	fi
+	@if [ -f data/platform.db ]; then cp data/platform.db "data/platform.db.pre_restore.$(TIMESTAMP)"; fi
 	@cp "$(FILE)" data/platform.db
 	@echo "$(GREEN)✓ 已恢复 $(FILE)$(NC)"
 

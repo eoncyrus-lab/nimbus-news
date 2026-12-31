@@ -76,11 +76,12 @@ func (a *BaseAdapter) Client() *http.Client {
 	return a.client
 }
 
-// newHTTPClient 创建带连接池的 HTTP 客户端
+// newHTTPClient 创建带连接池的 HTTP 客户端（尊重 HTTP_PROXY/HTTPS_PROXY 环境变量）
 func newHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: 10 * time.Second,
 		Transport: &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
 			MaxIdleConns:        100,
 			MaxIdleConnsPerHost: 10,
 			IdleConnTimeout:     90 * time.Second,

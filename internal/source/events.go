@@ -43,8 +43,13 @@ func NewEventsSource(cfg Config) (Source, error) {
 	if v := optionInt(cfg.Options, "limit"); v > 0 {
 		s.limit = v
 	}
-	if v, ok := cfg.Options["min_score"].(float64); ok {
+	switch v := cfg.Options["min_score"].(type) {
+	case float64:
 		s.minScore = v
+	case int:
+		s.minScore = float64(v)
+	case int64:
+		s.minScore = float64(v)
 	}
 	return s, nil
 }

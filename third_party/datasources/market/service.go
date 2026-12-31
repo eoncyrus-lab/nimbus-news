@@ -28,27 +28,12 @@ type MarketService struct {
 func NewMarketService() *MarketService {
 	registry := adapters.NewAdapterRegistry()
 
-	// 创建适配器
-	marketDataAdapter := adapters.NewMarketDataAdapter()
-	alpacaAdapter := adapters.NewAlpacaAdapter()
-	forexAdapter := adapters.NewForexAdapter()
-	cboeAdapter := adapters.NewCBOEAdapter()
-	akshareAdapter := adapters.NewAkshareAdapter()
-	binanceAdapter := adapters.NewBinanceAdapter()
-	okxAdapter := adapters.NewOKXAdapter()
-	cryptoAltAdapter := adapters.NewCryptoAltAdapter()
-	yahooAdapter := adapters.NewYahooAdapter()
-
-	// 注册适配器（按优先级：market-data-svc(1) > Alpaca(2) > Forex(4) > CBOE(5) > akshare(5) > Binance(5) > OKX(6) > CryptoAlt(7) > Yahoo(10)）
-	registry.Register(marketDataAdapter) // 港股/美股 (resident market-data-svc :8810)
-	registry.Register(alpacaAdapter)      // US stock/ETF fallback (Alpaca Data API v2)
-	registry.Register(forexAdapter)       // 外汇 =X (exchangerate-api.com, free)
-	registry.Register(cboeAdapter)        // 主要指数 ^VIX/^GSPC/^IXIC (CBOE delayed quote)
-	registry.Register(akshareAdapter)    // A股 (akshare/Sina via py-worker :8824)
-	registry.Register(binanceAdapter)    // 加密货币 (CEX 现货)
-	registry.Register(okxAdapter)        // 加密货币 (CEX 现货)
-	registry.Register(cryptoAltAdapter)  // 加密货币 (Binance Alpha + OKX DEX 兜底)
-	registry.Register(yahooAdapter)      // Fallback
+	// 仅注册当前独立部署真实可用的外部适配器（已移除依赖旧 monorepo :8810/:8824 与未使用适配器）
+	registry.Register(adapters.NewForexAdapter())   // 外汇 =X (exchangerate-api.com, free)
+	registry.Register(adapters.NewCBOEAdapter())    // 主要指数 ^VIX/^GSPC/^DJI/^RUT (CBOE delayed quote)
+	registry.Register(adapters.NewBinanceAdapter()) // 加密货币 (CEX 现货)
+	registry.Register(adapters.NewOKXAdapter())     // 加密货币 (CEX 现货)
+	registry.Register(adapters.NewYahooAdapter())   // 通用股票/ETF/期货/指数 (^IXIC 等) Fallback
 
 	return &MarketService{
 		registry: registry,

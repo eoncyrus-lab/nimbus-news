@@ -121,12 +121,12 @@ func SmartTitleContent(title, content string, maxTitleLen int) (string, string) 
 		}
 	}
 
-	// 情况2：标题和内容重复（完全相同或内容以标题开头）→ 只保留 title
+	// 情况2：标题和内容完全相同 → 只保留 title；
+	// 若内容以标题开头但后接补充正文，留给 DeduplicateContent 剥离重复前缀，不可清空整段正文。
 	if title != "" && content != "" {
 		normalizedTitle := normalizeForCompare(title)
 		normalizedContent := normalizeForCompare(content)
-		// 完全相同或内容以标题开头，说明信息重复
-		if normalizedContent == normalizedTitle || strings.HasPrefix(normalizedContent, normalizedTitle) {
+		if normalizedContent == normalizedTitle {
 			return title, ""
 		}
 	}
@@ -266,22 +266,20 @@ func DeduplicateContent(title, content string) string {
 		content = strings.TrimSpace(content)
 	}
 
-	// 3. content 以 title 开头（规范化比较）
+	// 3. content 以 title 开头（规范化比较，按字符位置剥离避免切坏多字节 UTF-8）
 	if strings.HasPrefix(normalizedContent, normalizedTitle) {
-		// 找到原始 content 中对应的位置
-		titleLen := len(title)
-		if titleLen < len(content) {
-			content = strings.TrimSpace(content[titleLen:])
+		idx := findTitleEndIndex(content, title)
+		if idx > 0 && idx <= len(content) {
+			content = strings.TrimSpace(content[idx:])
 			content = strings.TrimLeft(content, "：:。.,，\n\r\t -—|")
 		}
 	}
 
-	// 4. title 包含在 content 开头（模糊匹配，处理标点差异）
-	if len(title) > 10 {
-		// 尝试匹配 title 的前80%
-		partialTitle := normalizedTitle[:len(normalizedTitle)*8/10]
+	// 4. title 包含在 content 开头（模糊匹配，按 rune 取前 80% 避免切坏 UTF-8）
+	normTitleRunes := []rune(normalizedTitle)
+	if len(normTitleRunes) > 10 {
+		partialTitle := string(normTitleRunes[:len(normTitleRunes)*8/10])
 		if strings.HasPrefix(normalizedContent, partialTitle) {
-			// 找到 title 结束位置
 			idx := findTitleEndIndex(content, title)
 			if idx > 0 && idx < len(content) {
 				content = strings.TrimSpace(content[idx:])
@@ -660,6 +658,8 @@ func GetProbBar(prob float64) string {
 // 分支于 2026-08-02 清理)。
 func SourceEmojiForType(sourceType string) string {
 	switch sourceType {
+	case "session":
+		return "" // 时段简报标题自带相位 emoji（🌅/📊/🌎/🗓），避免双 emoji
 	case "market-briefing":
 		return "🌅"
 	case "rss":

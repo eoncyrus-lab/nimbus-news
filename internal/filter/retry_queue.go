@@ -72,16 +72,16 @@ func (q *RetryQueue) Enqueue(msg *model.Message, sourceName, sinkName string, re
 	fmt.Printf("RetryQueue: enqueued %s -> %s (reason: %s)\n", msg.ID, sinkName, reason)
 }
 
-// ProcessRetries 处理重试队列
+// ProcessRetries 处理重试队列（原子取走当前快照，保留并发期间新入队的条目）
 func (q *RetryQueue) ProcessRetries(ctx context.Context, shouldFilter func(source, sink string, msg *model.Message) bool) {
 	q.mu.Lock()
-	pendingItems := make([]*RetryItem, len(q.items))
-	copy(pendingItems, q.items)
-	q.mu.Unlock()
-
-	if len(pendingItems) == 0 {
+	if len(q.items) == 0 {
+		q.mu.Unlock()
 		return
 	}
+	pendingItems := q.items
+	q.items = nil
+	q.mu.Unlock()
 
 	fmt.Printf("RetryQueue: processing %d pending items\n", len(pendingItems))
 
@@ -89,12 +89,13 @@ func (q *RetryQueue) ProcessRetries(ctx context.Context, shouldFilter func(sourc
 	for _, item := range pendingItems {
 		// 检查是否还需要限流
 		if shouldFilter(item.SourceName, item.SinkName, item.Message) {
-			item.RetryCount++
-			if item.RetryCount < q.maxRetries {
-				remaining = append(remaining, item)
+			next := *item
+			next.RetryCount++
+			if next.RetryCount < q.maxRetries {
+				remaining = append(remaining, &next)
 			} else {
 				fmt.Printf("RetryQueue: dropped %s -> %s after %d retries\n",
-					item.Message.ID, item.SinkName, item.RetryCount)
+					item.Message.ID, item.SinkName, next.RetryCount)
 			}
 			continue
 		}
@@ -104,10 +105,11 @@ func (q *RetryQueue) ProcessRetries(ctx context.Context, shouldFilter func(sourc
 			if err := q.dispatcher(ctx, item.Message, []string{item.SinkName}); err != nil {
 				fmt.Printf("RetryQueue: dispatch failed %s -> %s: %v\n",
 					item.Message.ID, item.SinkName, err)
-				item.RetryCount++
-				item.LastError = err.Error()
-				if item.RetryCount < q.maxRetries {
-					remaining = append(remaining, item)
+				next := *item
+				next.RetryCount++
+				next.LastError = err.Error()
+				if next.RetryCount < q.maxRetries {
+					remaining = append(remaining, &next)
 				}
 			} else {
 				fmt.Printf("RetryQueue: successfully dispatched %s -> %s\n",
@@ -116,9 +118,14 @@ func (q *RetryQueue) ProcessRetries(ctx context.Context, shouldFilter func(sourc
 		}
 	}
 
-	q.mu.Lock()
-	q.items = remaining
-	q.mu.Unlock()
+	if len(remaining) > 0 {
+		q.mu.Lock()
+		q.items = append(remaining, q.items...)
+		if q.maxItems > 0 && len(q.items) > q.maxItems {
+			q.items = q.items[len(q.items)-q.maxItems:]
+		}
+		q.mu.Unlock()
+	}
 }
 
 // GetStats 获取队列统计

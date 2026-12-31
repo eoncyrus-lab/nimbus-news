@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ricaardo/nimbus-os/datasources/market"
 	"github.com/Ricaardo/nimbus-os/news/internal/digest"
 	"github.com/Ricaardo/nimbus-os/news/internal/llm"
 	"github.com/Ricaardo/nimbus-os/news/internal/model"
@@ -158,6 +159,18 @@ func (s *SessionSource) SetEventReader(reader EventReader) {
 	}
 }
 
+// SetMarketService 把平台共享的带缓存行情服务透传给所有行情成员。
+func (s *SessionSource) SetMarketService(svc market.Service) {
+	if svc == nil {
+		return
+	}
+	for _, member := range s.members {
+		if setter, ok := member.src.(interface{ SetMarketService(market.Service) }); ok {
+			setter.SetMarketService(svc)
+		}
+	}
+}
+
 func (s *SessionSource) Fetch() ([]*model.Message, error) {
 	return s.FetchContext(context.Background())
 }
@@ -231,7 +244,8 @@ func (s *SessionSource) FetchContext(parent context.Context) ([]*model.Message, 
 			Tags:       []string{"简报", s.session},
 		}
 		if i == 0 {
-			msg.ShortContent = chunk.short
+			// 不透传单个子成员的 ShortContent：WeChat 格式化会用 ShortContent 整段替换正文，
+			// 否则会把合并后的完整时段简报覆盖成单个子成员的摘要或脚本截断串。
 			msg.ImageURL = chunk.image
 		}
 		// 聚合成员租到的 digest 桶必须随消息透传，否则租约无人 ack，下个时段会重复推送。
@@ -420,8 +434,8 @@ func (s *SessionSource) sessionActive(now time.Time) bool {
 		case "preopen":
 			return minutes >= 8*60+50 && minutes < 9*60+10
 		case "close":
-			// 20:05 ET：常规收盘 + 盘后结束，此时才拿得到完整盘后数据。
-			return minutes >= 20*60+5 && minutes < 20*60+25
+			// 20:05 ET：常规收盘 + 盘后结束，给 10 分钟提前容差（与 preopen 对齐），避免定时微早唤醒漏推。
+			return minutes >= 19*60+55 && minutes < 20*60+25
 		}
 		return false
 	case sessionWeek:

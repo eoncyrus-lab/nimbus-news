@@ -19,6 +19,8 @@ type HealthMonitor struct {
 }
 
 // NewHealthMonitor 创建健康监控器
+// 注意：EmptyThreshold == 0 表示显式关闭空转降级（如低频/跨轮去重 RSS 源），
+// 仅当 < 0 时才回退默认值 6（DefaultHealthConfig 已显式设为 6）。
 func NewHealthMonitor(cfg HealthConfig) *HealthMonitor {
 	if cfg.DegradedThreshold == 0 {
 		cfg.DegradedThreshold = 3
@@ -26,7 +28,7 @@ func NewHealthMonitor(cfg HealthConfig) *HealthMonitor {
 	if cfg.UnhealthyThreshold == 0 {
 		cfg.UnhealthyThreshold = 5
 	}
-	if cfg.EmptyThreshold == 0 {
+	if cfg.EmptyThreshold < 0 {
 		cfg.EmptyThreshold = 6
 	}
 	if cfg.RecoveryInterval == 0 {

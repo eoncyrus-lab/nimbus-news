@@ -106,12 +106,13 @@ func (s *MarketBriefingSource) fetchQuotesBlock(ctx context.Context, symbols []s
 	return out
 }
 
-// truncateStr 截断字符串到 maxLen 字节，避免日志炸弹
+// truncateStr 按 rune 截断字符串，避免切坏多字节 UTF-8
 func truncateStr(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	r := []rune(s)
+	if len(r) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return string(r[:maxLen]) + "..."
 }
 
 // overseasTriggerCheck 检测隔夜美股触发异动，返回超过阈值的信号列表
@@ -148,6 +149,7 @@ func abs(v float64) float64 {
 
 type fedwatchData struct {
 	EFFR     float64 `json:"effr"`
+	Stale    *string `json:"stale,omitempty"`
 	Meetings []struct {
 		Date    string             `json:"date"`
 		Implied float64            `json:"implied"`
@@ -172,7 +174,10 @@ func formatFedWatch(raw string) string {
 			}
 		}
 		emoji := map[string]string{"cut": "🟢", "hold": "⚪", "hike": "🔴"}[bias]
-		b.WriteString(fmt.Sprintf("  %s %s %5.2f%%", emoji, m.Date[len(m.Date)-5:], m.Implied))
+		b.WriteString(fmt.Sprintf("  %s %s %5.2f%%", emoji, shortMonthDay(m.Date), m.Implied))
+	}
+	if d.Stale != nil && strings.TrimSpace(*d.Stale) != "" {
+		b.WriteString(fmt.Sprintf("  (缓存 %s)", *d.Stale))
 	}
 	return b.String()
 }

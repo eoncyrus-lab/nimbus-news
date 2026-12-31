@@ -73,8 +73,8 @@ def main():
         sys.exit(1)
     min_level = _IMPORTANCE_LEVEL.get(args.importance, 1)
 
-    # 默认从北京「明日」起 N 天；传入 --today 时从北京「今日」起 N 天
-    today = date.today()
+    # 默认从北京「明日」起 N 天；传入 --today 时从北京「今日」起 N 天（显式按东八区，不依赖宿主机 TZ）
+    today = datetime.now(_TZ_BJ).date()
     start_bj = today if args.today else today + timedelta(days=1)
     end_bj = start_bj + timedelta(days=args.days - 1)
 
@@ -87,8 +87,8 @@ def main():
         print(f"错误: 拉取经济事件日历失败: {e}", file=sys.stderr)
         sys.exit(1)
     if df is None or len(df) == 0:
-        print("错误: 经济事件日历无返回(数据源异常)", file=sys.stderr)
-        sys.exit(1)
+        # 节假日/空窗日无安排时静默退出（exit 0），不误报数据源异常
+        return
 
     # 2. 过滤:北京时间日期落在目标区间 + 重要性达标
     items, skipped = [], 0

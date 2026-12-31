@@ -1,56 +1,13 @@
-# A股热门板块推送系统依赖
-# 安装: pip install -r scripts/requirements.txt
+# nimbus-news Python 脚本依赖
+# 安装: make python-deps  或  pip install -r scripts/requirements.txt
 
-# ============================================
-# 核心数据源 (按优先级排序)
-# ============================================
+# 核心数据源
+akshare>=1.14.0        # A股情绪/板块/两融/龙虎榜
+ecocal>=1.2.1          # 经济事件日历（FXStreet 日历 API，需 Python >= 3.10）
+yfinance>=0.2.50       # FedWatch ZQ 期货与 VIX 期限结构
 
-# 0. iFinD (同花顺专业数据接口，优先级最高)
-# 下载地址: https://quantapi.51ifind.com/
-# 使用: export IFIND_USER="your_username" IFIND_PASS="your_password"
-# 注意: 需要有 iFinD 账号（机构/高校/个人试用）
-# iFinDPy (手动安装，从官网下载)
-
-# 1. 同花顺问财 (推荐，人气数据最准)
-# 注意: 需要安装 Node.js v16+ (https://nodejs.org/)
-# 使用: python scripts/wencai_cookie.py --interactive 自动获取 Cookie
-#       或 export WENCAI_COOKIE="your_cookie" 手动配置
-pywencai>=0.12.0       # 同花顺问财接口
-
-# Cookie 自动获取工具 (可选，推荐)
-# 安装后需运行: playwright install chromium
-playwright>=1.40.0     # 浏览器自动化
-
-# 2. AKShare (东方财富数据，必需)
-akshare>=1.14.0        # A股数据接口
-ecocal>=1.2.1          # econ-calendar 经济事件日历(fxstreet 日历 API,需 py>=3.10)
-
-# 3. BaoStock (免费历史K线数据，推荐)
-# 优点: 完全免费、无需注册、稳定可靠
-# 官网: http://baostock.com
-baostock>=0.8.8        # 证券宝数据接口
-
-# 4. AData (备选数据源，可选)
-# adata>=1.0.0
-
-# ============================================
-# 数据处理
-# ============================================
+# 数据处理与网络
 pandas>=2.0.0
 numpy>=1.24.0
-
-# ============================================
-# 网络请求
-# ============================================
 requests>=2.28.0
-
-# ============================================
-# 配置解析
-# ============================================
 pyyaml>=6.0
-
-# ============================================
-# 可选依赖
-# ============================================
-# schedule>=1.2.0      # 定时任务
-# apscheduler>=3.10.0  # 高级调度

@@ -114,15 +114,12 @@ func (e *NewsEngine) runScheduledSourceWithCtx(ctx context.Context, src source.S
 
 	slog.Info("source scheduled by time", "name", info.name, "schedule", info.schedule)
 
-	// 跳过非交易日（仅对设置了 trading_days_only 的源生效）
-	if info.tradingDaysOnly && isNonTradingDay(time.Now()) {
-		slog.Debug("source skipped: non-trading day", "source", info.name)
-		return
+	// 仅在交易日做启动补推；非交易日跳过补推但保留调度循环，避免周末重启导致协程永久死亡。
+	if !info.tradingDaysOnly || !isNonTradingDay(time.Now()) {
+		e.runScheduleCatchUpGeneration(src, info, generation)
+	} else {
+		slog.Debug("source catch-up skipped: non-trading day", "source", info.name)
 	}
-
-	// 启动时做补推判断：仅当今天存在已过去且尚未记录运行过的时间槽时才补跑一次，
-	// 避免进程重启导致同一时间槽被重复推送
-	e.runScheduleCatchUpGeneration(src, info, generation)
 
 	for {
 		nextRun, slot := e.calculateNextScheduledTime(info.schedule)
@@ -326,27 +323,27 @@ func (e *NewsEngine) runRetryProcessor() {
 	}
 }
 
-// processRetryQueue 处理补推队列
+// processRetryQueue 处理补推队列（即使未启用频控过滤器，也照常消费失败直推项）
 func (e *NewsEngine) processRetryQueue() {
-	if e.retryQueue == nil || e.filters == nil {
+	if e.retryQueue == nil {
 		return
 	}
 
-	// 找到频控过滤器
+	// 找到频控过滤器（可选）
 	var ratelimitFilter *filter.RatelimitFilter
-	for _, f := range e.filters.GetFilters() {
-		if rf, ok := f.(*filter.RatelimitFilter); ok {
-			ratelimitFilter = rf
-			break
+	if e.filters != nil {
+		for _, f := range e.filters.GetFilters() {
+			if rf, ok := f.(*filter.RatelimitFilter); ok {
+				ratelimitFilter = rf
+				break
+			}
 		}
 	}
 
-	if ratelimitFilter == nil {
-		return
-	}
-
-	// 使用不入队的检查方法
 	e.retryQueue.ProcessRetries(e.ctx, func(source, sink string, msg *model.Message) bool {
+		if ratelimitFilter == nil {
+			return false
+		}
 		return ratelimitFilter.ShouldFilterWithoutQueue(source, sink, msg)
 	})
 }

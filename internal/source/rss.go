@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/xml"
 	"fmt"
@@ -73,6 +74,10 @@ type RSSSource struct {
 
 // NewRSSSource 创建 RSS 源
 func NewRSSSource(cfg Config) (Source, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSHandshakeTimeout = 20 * time.Second
+	transport.ResponseHeaderTimeout = 25 * time.Second
+
 	source := &RSSSource{
 		name:               cfg.Name,
 		url:                cfg.URL,
@@ -82,6 +87,7 @@ func NewRSSSource(cfg Config) (Source, error) {
 		linkedBodyHosts:    make(map[string]struct{}),
 		linkedBodyMaxChars: 12000,
 		bulletMinRunes:     400,
+		httpClient:         &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		imageCache:         make(map[string]imageCacheEntry),
 		seenIDs:            make(map[string]time.Time),
 	}
@@ -381,7 +387,12 @@ func mediaFromAttrs(attrs []xml.Attr) rssMedia {
 
 // Fetch 抓取 RSS 数据
 func (r *RSSSource) Fetch() ([]*model.Message, error) {
-	req, err := http.NewRequest("GET", r.url, nil)
+	return r.FetchContext(context.Background())
+}
+
+// FetchContext 抓取 RSS 数据，支持上层 ctx 级联取消并复用共享连接池。
+func (r *RSSSource) FetchContext(ctx context.Context) ([]*model.Message, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", r.url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("RSS request creation failed: %w", err)
 	}
@@ -400,13 +411,7 @@ func (r *RSSSource) Fetch() ([]*model.Message, error) {
 
 	client := r.httpClient
 	if client == nil {
-		// 本机走 Surge 代理时，慢节点下单次请求常要 10s+，Go 默认 10s
-		// TLSHandshakeTimeout 会把正常请求误判成失败（日志里成片的
-		// "TLS handshake timeout"）。放宽握手/首包超时，仍保留 30s 总上限。
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSHandshakeTimeout = 20 * time.Second
-		transport.ResponseHeaderTimeout = 25 * time.Second
-		client = &http.Client{Timeout: 30 * time.Second, Transport: transport}
+		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

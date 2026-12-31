@@ -250,14 +250,23 @@ func TestManagementEndpointsRequireAdminTokenWhenConfigured(t *testing.T) {
 		t.Fatalf("bad token status=%d want=401", rec.Code)
 	}
 
-	// 本机浏览器 UI 仍可用：可信 Origin 不走令牌。
+	// 禁止通过伪造本机 Origin 绕过令牌认证（web UI 已移除）。
 	ui := httptest.NewRequest(http.MethodGet, "/api/config", nil)
 	ui.RemoteAddr = "127.0.0.1:12345"
 	ui.Header.Set("Origin", "http://localhost:5173")
 	rec = httptest.NewRecorder()
 	server.GetRouter().ServeHTTP(rec, ui)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("trusted local origin status=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("forged local origin without token status=%d want=401 body=%s", rec.Code, rec.Body.String())
+	}
+
+	// /api/store/snapshot 必须走管理鉴权，禁止匿名跨站导出 BoltDB。
+	snap := httptest.NewRequest(http.MethodPost, "/api/store/snapshot", nil)
+	snap.RemoteAddr = "127.0.0.1:12345"
+	rec = httptest.NewRecorder()
+	server.GetRouter().ServeHTTP(rec, snap)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated store snapshot status=%d want=401 body=%s", rec.Code, rec.Body.String())
 	}
 }
 

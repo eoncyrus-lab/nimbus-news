@@ -121,9 +121,7 @@ func (m *Message) IsChat() bool {
 // 因复制多份清单、漏更新 script 导致脚本报告在微信端被当普通新闻截断/并入 digest)。
 func IsStructuredReport(sourceType string) bool {
 	switch sourceType {
-	// 仅保留实际注册的源类型(morning-scan/limit-up-ladder 等已移除的
-	// 历史类型分支于 2026-08-02 清理,防残留类型误走结构化路径)。
-	case "market-briefing", "us-macro-report", "script":
+	case "session", "market-briefing", "us-macro-report", "script":
 		return true
 	}
 	return false

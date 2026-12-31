@@ -14,9 +14,12 @@ import (
 	"github.com/Ricaardo/nimbus-os/news/internal/model"
 )
 
+var tickerLineRE = regexp.MustCompile(`^[A-Z]{1,5}$`)
+
 // NewsEnhancer 新闻增强器（AI 点评）
 type NewsEnhancer struct {
 	provider Provider
+	configMu sync.RWMutex
 	config   EnhancerConfig
 
 	// 缓存：相似内容复用结果
@@ -64,15 +67,24 @@ func NewNewsEnhancer(provider Provider, cfg EnhancerConfig) *NewsEnhancer {
 
 // SetEnhanceConfig 热更新增强器配置
 func (e *NewsEnhancer) SetEnhanceConfig(enabled bool, maxPerHour int) {
+	e.configMu.Lock()
 	e.config.Enabled = enabled
 	if maxPerHour > 0 {
 		e.config.MaxPerHour = maxPerHour
 	}
+	e.configMu.Unlock()
+}
+
+func (e *NewsEnhancer) isEnabled() bool {
+	e.configMu.RLock()
+	enabled := e.config.Enabled
+	e.configMu.RUnlock()
+	return enabled
 }
 
 // EnhanceBatch 批量并发增强新闻
 func (e *NewsEnhancer) EnhanceBatch(ctx context.Context, newsList []*model.Message, concurrency int) {
-	if !e.config.Enabled || len(newsList) == 0 {
+	if !e.isEnabled() || len(newsList) == 0 {
 		return
 	}
 
@@ -163,6 +175,10 @@ func (e *NewsEnhancer) Enhance(ctx context.Context, news *model.Message) (Enhanc
 
 // translateAndComment 普通新闻：flash 翻译原文 + 简评（译文替换标题/正文）
 func (e *NewsEnhancer) translateAndComment(ctx context.Context, news *model.Message) (EnhanceResult, error) {
+	body := news.Content
+	if runes := []rune(body); len(runes) > 3000 {
+		body = string(runes[:3000]) + "..."
+	}
 	// 五段标签输出：标题译文 / 正文译文 / 简评 / 代码 / 相关性。译文用于替换原英文标题与正文。
 	// 标签说明不要用 <...> 占位符：GLM-4-Flash 会把说明文字当成内容一起输出。
 	prompt := fmt.Sprintf(`你是专业财经编辑。把下面这条新闻翻译成通顺中文，并给出简评。严格按以下五行标签输出，不要输出标签说明、不要输出任何额外内容：
@@ -173,7 +189,7 @@ func (e *NewsEnhancer) translateAndComment(ctx context.Context, news *model.Mess
 【相关】财经/非财经
 
 标题: %s
-内容: %s`, news.Title, news.Content)
+内容: %s`, news.Title, body)
 
 	// 实时新闻：限时 20s，避免单条翻译卡住整批推送
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -258,7 +274,7 @@ func parseEnhanceResponse(resp string) EnhanceResult {
 		case tagTitle:
 			res.Title = val
 		case tagContent:
-			if val != "-" && val != "" {
+			if val != "-" && val != "->" && val != "" {
 				res.Content = val
 			}
 		case tagComment:
@@ -277,7 +293,7 @@ func parseEnhanceResponse(resp string) EnhanceResult {
 // parseTickerLine 解析【代码】行，返回去重、过滤后最多5个有效美股代码
 func parseTickerLine(s string) []string {
 	s = strings.TrimSpace(s)
-	if s == "-" || s == "" {
+	if s == "-" || s == "->" || s == "" {
 		return nil
 	}
 	// 支持中英文逗号、顿号分割
@@ -285,15 +301,14 @@ func parseTickerLine(s string) []string {
 	s = replacer.Replace(s)
 	parts := strings.Split(s, ",")
 
-	tickerRe := regexp.MustCompile(`^[A-Z]{1,5}$`)
 	seen := make(map[string]bool)
 	var result []string
 	for _, p := range parts {
 		t := strings.ToUpper(strings.TrimSpace(p))
-		if t == "" || t == "-" {
+		if t == "" || t == "-" || t == "->" {
 			continue
 		}
-		if !tickerRe.MatchString(t) {
+		if !tickerLineRE.MatchString(t) {
 			continue
 		}
 		if seen[t] {

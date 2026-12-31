@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -64,6 +65,7 @@ func New(timeout time.Duration) *Client {
 		hc: &http.Client{
 			Timeout: timeout,
 			Transport: &http.Transport{
+				Proxy:               http.ProxyFromEnvironment,
 				MaxIdleConns:        100,
 				MaxIdleConnsPerHost: 10,
 				IdleConnTimeout:     90 * time.Second,
@@ -132,15 +134,31 @@ func (c *Client) doBytes(ctx context.Context, method, url string, headers map[st
 }
 
 // GetJSON performs GetBytes and unmarshals into out.
-func (c *Client) GetJSON(ctx context.Context, url string, headers map[string]string, out any) error {
-	body, err := c.GetBytes(ctx, url, headers)
+func (c *Client) GetJSON(ctx context.Context, rawURL string, headers map[string]string, out any) error {
+	body, err := c.GetBytes(ctx, rawURL, headers)
 	if err != nil {
 		return err
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("decode %s: %w", url, err)
+		return fmt.Errorf("decode %s: %w", redactRawURL(rawURL), err)
 	}
 	return nil
+}
+
+func redactRawURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.RawQuery == "" {
+		return rawURL
+	}
+	q := u.Query()
+	for k := range q {
+		lk := strings.ToLower(k)
+		if strings.Contains(lk, "key") || strings.Contains(lk, "token") || strings.Contains(lk, "secret") {
+			q.Set(k, "REDACTED")
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // PostJSON performs a POST with the given JSON body (Content-Type set to

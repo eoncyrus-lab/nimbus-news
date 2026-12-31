@@ -124,18 +124,20 @@ func (f *ContentFilter) ShouldFilter(sourceName, sinkName string, msg *model.Mes
 	return false
 }
 
+var contentHTMLTagRE = regexp.MustCompile(`<[^>]*>`)
+
 // stripHTML 移除 HTML 标签
 func stripHTML(s string) string {
-	re := regexp.MustCompile(`<[^>]*>`)
-	return re.ReplaceAllString(s, "")
+	return contentHTMLTagRE.ReplaceAllString(s, "")
 }
 
-// truncate 截断字符串
+// truncate 按 rune 截断字符串，避免切坏多字节 UTF-8
 func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	r := []rune(s)
+	if len(r) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return string(r[:maxLen]) + "..."
 }
 
 // isOnlyEmoji 检查是否只包含 emoji

@@ -68,7 +68,16 @@ func InitStoreContext(ctx context.Context, cfg *config.PlatformConfig) (*Stores,
 		return nil, err
 	}
 
-	// Periodically clean up expired dedup keys to prevent unbounded BoltDB growth.
+	quote, err := store.NewQuoteStore(boltStore.DB(), store.QuoteStoreConfig{MaxDays: 30})
+	if err != nil {
+		cancel()
+		news.WaitCleanup()
+		boltStore.Close()
+		return nil, err
+	}
+	slog.Info("quote history store initialized")
+
+	// Periodically clean up expired dedup keys, quote history, and digest tombstones.
 	cleanupDone := make(chan struct{})
 	go func() {
 		defer close(cleanupDone)
@@ -84,6 +93,9 @@ func InitStoreContext(ctx context.Context, cfg *config.PlatformConfig) (*Stores,
 				} else {
 					slog.Debug("boltdb cleanup done")
 				}
+				if err := quote.Cleanup(ctx); err != nil {
+					slog.Warn("quote store cleanup error", "error", err)
+				}
 				if err := digestStore.Purge(ctx, time.Now().Add(-7*24*time.Hour), 10000); err != nil {
 					slog.Warn("digest tombstone purge error", "error", err)
 				}
@@ -93,16 +105,6 @@ func InitStoreContext(ctx context.Context, cfg *config.PlatformConfig) (*Stores,
 			}
 		}
 	}()
-
-	quote, err := store.NewQuoteStore(boltStore.DB(), store.QuoteStoreConfig{MaxDays: 30})
-	if err != nil {
-		cancel()
-		<-cleanupDone
-		news.WaitCleanup()
-		boltStore.Close()
-		return nil, err
-	}
-	slog.Info("quote history store initialized")
 
 	return &Stores{Store: boltStore, DB: boltStore.DB(), News: news, Quote: quote, Digest: digestStore, cancel: cancel, cleanupDone: cleanupDone}, nil
 }
@@ -142,15 +144,4 @@ func (s *Stores) Close() error {
 		}
 	})
 	return s.closeErr
-}
-
-// InitMarketDB initializes the SQLite market database.
-func InitMarketDB(path string) *store.MarketDB {
-	db, err := store.NewMarketDB(path)
-	if err != nil {
-		slog.Warn("MarketDB not available", "error", err)
-		return nil
-	}
-	slog.Info("MarketDB loaded", "symbols", db.SymbolCount())
-	return db
 }

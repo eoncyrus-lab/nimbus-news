@@ -34,14 +34,15 @@ func (a *CBOEAdapter) SupportedTypes() []string {
 	return []string{AssetTypeIndex}
 }
 
-// CanHandle returns true for ^-prefixed index symbols that CBOE issues quotes for.
-// Symbols not in the known map still pass through — GetQuote will try and
-// upstream will return a CBOE error, which falls through to the next adapter.
+// CanHandle returns true only for index symbols explicitly mapped to CBOE.
+// ^IXIC (Nasdaq Composite) is intentionally omitted because CBOE only publishes
+// _NDX (Nasdaq-100), so ^IXIC falls through cleanly to Yahoo.
 func (a *CBOEAdapter) CanHandle(symbol string) bool {
 	if !a.enabled {
 		return false
 	}
-	return strings.HasPrefix(strings.ToUpper(symbol), "^")
+	_, ok := cboeSymbols[strings.ToUpper(symbol)]
+	return ok
 }
 
 func (a *CBOEAdapter) GetQuote(ctx context.Context, symbol string) (*types.MarketQuote, error) {
@@ -88,7 +89,7 @@ func toCBOESymbol(symbol string) string {
 var cboeSymbols = map[string]string{
 	"^VIX":  "_VIX",
 	"^GSPC": "_SPX",
-	"^IXIC": "_NDX",
+	"^NDX":  "_NDX",
 	"^DJI":  "_DJI",
 	"^RUT":  "_RUT",
 }

@@ -44,7 +44,7 @@ type AsyncEvaluator struct {
 
 	wg      sync.WaitGroup
 	running bool
-	mu      sync.Mutex
+	mu      sync.RWMutex
 }
 
 // AsyncEvalConfig 异步评估配置
@@ -103,20 +103,21 @@ func (e *AsyncEvaluator) Start(ctx context.Context) {
 	fmt.Printf("AsyncEvaluator: started %d workers, threshold=%.1f\n", e.config.Workers, e.config.ThresholdScore)
 }
 
-// Stop 停止（等待队列清空）
+// Stop 停止（先置 running=false 并关闭队列，再在锁外等待 worker 排空）
 func (e *AsyncEvaluator) Stop() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if !e.running {
+		e.mu.Unlock()
 		return
 	}
-	close(e.queue)
-	e.wg.Wait()
 	e.running = false
+	close(e.queue)
+	e.mu.Unlock()
+	e.wg.Wait()
 	fmt.Println("AsyncEvaluator: stopped")
 }
 
-// Submit 提交评估任务。队列满时非阻塞丢弃
+// Submit 提交评估任务。队列满或已停止时非阻塞丢弃
 func (e *AsyncEvaluator) Submit(msg *model.Message) {
 	if !e.config.Enabled {
 		return
@@ -142,6 +143,11 @@ func (e *AsyncEvaluator) Submit(msg *model.Message) {
 		return
 	}
 
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if !e.running {
+		return
+	}
 	select {
 	case e.queue <- &EvalTask{Msg: msg, CreatedAt: time.Now()}:
 	default:

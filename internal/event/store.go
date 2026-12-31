@@ -205,6 +205,37 @@ func (s *BoltEventStore) Delete(bucket, key string) error {
 	})
 }
 
+// PurgeExpired 物理删除 5 个事件桶中已过期的键，避免 BoltDB 随时间无限膨胀。
+func (s *BoltEventStore) PurgeExpired(now time.Time) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	cutoff := now.Unix()
+	buckets := []string{stateBucket, storyBucket, threadBucket, decisionBucket, statBucket}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		for _, name := range buckets {
+			b := tx.Bucket([]byte(name))
+			if b == nil {
+				continue
+			}
+			var expired [][]byte
+			c := b.Cursor()
+			for k, v := c.First(); k != nil; k, v = c.Next() {
+				var env boltEnvelope
+				if err := json.Unmarshal(v, &env); err != nil || (env.Expires > 0 && env.Expires <= cutoff) {
+					expired = append(expired, append([]byte(nil), k...))
+				}
+			}
+			for _, k := range expired {
+				if err := b.Delete(k); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
 func hasPrefixBytes(b, prefix []byte) bool {
 	if len(b) < len(prefix) {
 		return false

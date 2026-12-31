@@ -260,15 +260,21 @@ func (r *RSSSource) fetchPageBody(rawURL string) (string, error) {
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 
-	client := &http.Client{Timeout: imageFetchTimeout}
+	client := &http.Client{
+		Timeout: imageFetchTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many image page redirects")
+			}
+			if req.URL.Scheme != "https" || isPrivateImageHost(req.URL.Hostname()) {
+				return fmt.Errorf("image page redirect target is not allowed")
+			}
+			return nil
+		},
+	}
 	if r.httpClient != nil {
 		client.Transport = r.httpClient.Transport
 		client.Jar = r.httpClient.Jar
-	} else {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSHandshakeTimeout = imageFetchTimeout
-		transport.ResponseHeaderTimeout = imageFetchTimeout
-		client.Transport = transport
 	}
 	resp, err := client.Do(req)
 	if err != nil {

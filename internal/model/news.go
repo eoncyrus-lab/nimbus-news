@@ -20,6 +20,17 @@ type News struct {
 	Metadata   map[string]interface{} `json:"metadata,omitempty"`
 }
 
+func cloneMetadataMap(src map[string]interface{}) map[string]interface{} {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]interface{}, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
 // ToMessage 转换为统一消息
 func (n *News) ToMessage() *Message {
 	msg := &Message{
@@ -36,7 +47,7 @@ func (n *News) ToMessage() *Message {
 		Tags:       n.Tags,
 		CreateTime: n.CreateTime,
 		FetchTime:  n.FetchTime,
-		Metadata:   n.Metadata,
+		Metadata:   cloneMetadataMap(n.Metadata),
 	}
 	if n.AIComment != "" {
 		msg.SetAIComment(n.AIComment)
@@ -44,7 +55,7 @@ func (n *News) ToMessage() *Message {
 	return msg
 }
 
-// NewsFromMessage 从统一消息转换
+// NewsFromMessage 从统一消息转换（深拷贝 Metadata，避免与 NewsStore 并发读写竞态）
 func NewsFromMessage(msg *Message) *News {
 	return &News{
 		ID:         msg.ID,
@@ -60,6 +71,6 @@ func NewsFromMessage(msg *Message) *News {
 		AIComment:  msg.AIComment(),
 		CreateTime: msg.CreateTime,
 		FetchTime:  msg.FetchTime,
-		Metadata:   msg.Metadata,
+		Metadata:   cloneMetadataMap(msg.Metadata),
 	}
 }

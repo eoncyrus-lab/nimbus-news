@@ -29,13 +29,29 @@ CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                           "..", "data", "cache", "fedwatch_zq_cache.json")
 
 
+CACHE_MAX_AGE_DAYS = 3
+
+
+def _et_today() -> datetime.date:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.now(ZoneInfo("America/New_York")).date()
+    except Exception:
+        return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=5)).date()
+
+
 def _load_cache() -> tuple[dict, str | None]:
     try:
         with open(CACHE_FILE) as f:
             raw = json.load(f)
+        cdate = raw.get("date")
+        if cdate:
+            age = (_et_today() - datetime.date.fromisoformat(cdate)).days
+            if age > CACHE_MAX_AGE_DAYS:
+                return {}, None
         curve = {(int(k.split("-")[0]), int(k.split("-")[1])): v
                  for k, v in raw.get("curve", {}).items()}
-        return curve, raw.get("date")
+        return curve, cdate
     except Exception:  # noqa: BLE001
         return {}, None
 
@@ -43,7 +59,7 @@ def _load_cache() -> tuple[dict, str | None]:
 def _save_cache(curve: dict) -> None:
     try:
         os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
-        raw = {"date": datetime.date.today().isoformat(),
+        raw = {"date": _et_today().isoformat(),
                "curve": {f"{y}-{m}": v for (y, m), v in curve.items()}}
         with open(CACHE_FILE, "w") as f:
             json.dump(raw, f)
@@ -138,7 +154,7 @@ def main() -> int:
         print("WARNING: EFFR unavailable (FRED_API_KEY missing or FRED API unavailable)", file=sys.stderr)
         return 0
 
-    today = datetime.date.today().isoformat()
+    today = _et_today().isoformat()
     upcoming = [(d, y, m) for d, y, m in FOMC if d >= today][:6]  # 近 6 次会议
     curve, stale_date = zq_curve([(y, m) for _, y, m in upcoming])
 

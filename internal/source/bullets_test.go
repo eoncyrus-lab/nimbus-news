@@ -46,3 +46,14 @@ func TestFormatBulletContentKeepsShortText(t *testing.T) {
 		t.Fatalf("short text should be unchanged, got %q", got)
 	}
 }
+
+func TestStripWireFooterRemovesCrossLinksAndAuthor(t *testing.T) {
+	raw := "Manufacturing PMI: 49.5\nNon-manufacturing PMI: 50.0\nPreview/background here:\nEvent calendar in Asia Thursday, Dec. 31, 2026: China PMIs after impactful FOMC minutes\nThis article was written by Eamonn Sheridan at investinglive.com."
+	got := stripWireFooter(raw)
+	if strings.Contains(strings.ToLower(got), "fomc") || strings.Contains(got, "Preview/background") || strings.Contains(got, "investinglive.com") {
+		t.Fatalf("footer boilerplate leaked: %q", got)
+	}
+	if !strings.Contains(got, "Non-manufacturing PMI: 50.0") {
+		t.Fatalf("main body lost: %q", got)
+	}
+}

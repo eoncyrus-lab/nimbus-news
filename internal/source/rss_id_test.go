@@ -218,3 +218,38 @@ func TestExtractOfficialArticleTextSkipsNoscriptAndPrefersFedBody(t *testing.T) 
 		t.Fatalf("missing article body: %q", got)
 	}
 }
+
+func TestRSSPlainContentPreferredOverTruncatedDescription(t *testing.T) {
+	now := time.Now().UTC().Format("2006-01-02 15:04:05")
+	feed := `<?xml version="1.0"?>
+<rss xmlns:media="http://search.yahoo.com/mrss/"><channel>
+<item>
+  <title><![CDATA[2026年12月中国采购经理指数运行情况]]></title>
+  <link>https://www.stats.gov.cn/sj/zxfb/202612/t20261231_1966220.html</link>
+  <pubDate>` + now + `</pubDate>
+  <description><![CDATA[12月份，制造业PMI为49.5%，中、小型企业分别为...]]></description>
+  <content><![CDATA[12月份，制造业PMI为49.5%，生产指数为51.2%，新订单指数为49.3%，非制造业PMI为50.0%，综合PMI为50.4%。]]></content>
+  <media:content url="https://example.com/chart.png" type="image/png" />
+</item>
+</channel></rss>`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(feed))
+	}))
+	defer srv.Close()
+
+	src := &RSSSource{name: "cn-nbs", url: srv.URL, maxAge: 24 * time.Hour, defaultLoc: time.UTC}
+	msgs, err := src.Fetch()
+	if err != nil {
+		t.Fatalf("Fetch() error = %v", err)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(msgs))
+	}
+	if !strings.Contains(msgs[0].Content, "综合PMI为50.4%") {
+		t.Fatalf("expected full plain <content> body, got %q", msgs[0].Content)
+	}
+	if strings.Contains(msgs[0].Content, "...") {
+		t.Fatalf("should not keep truncated description, got %q", msgs[0].Content)
+	}
+}

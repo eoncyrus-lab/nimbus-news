@@ -25,12 +25,16 @@ func DefaultRules() Rules {
 		Classes: []ClassRule{
 			{Class: ClassCentralBank, Base: 90, Keywords: []string{
 				"美联储", "央行", "人民银行", "利率决议", "加息", "降息", "降准", "lpr", "mlf", "逆回购",
-				"政治局", "国常会", "特别国债", "财政部", "证监会", "货币政策", "qe", "qt", "流动性",
+				"政治局", "国常会", "货币政策", "qe", "qt", "流动性",
 				"fed", "fomc", "ecb", "boj", "pboc", "boe", "rate decision", "rate cut", "rate hike",
 				"quantitative easing", "balance sheet",
 			}, Critical: []string{
 				"紧急降息", "紧急加息", "紧急流动性", "紧急会议", "emergency rate", "emergency meeting",
 				"intermeeting", "surprise cut", "surprise hike",
+			}},
+			{Class: ClassFiscalPolicy, Base: 60, Keywords: []string{
+				"财政部", "特别国债", "国债发行", "财政政策", "财政刺激", "赤字率", "证监会", "金融监管总局",
+				"fiscal policy", "budget deficit", "treasury bond",
 			}},
 			{Class: ClassDataSurprise, Base: 75, Keywords: []string{
 				"cpi", "ppi", "pce", "非农", "nonfarm", "nfp", "gdp", "pmi", "采购经理指数", "社融", "m2",
@@ -94,8 +98,11 @@ func DefaultRules() Rules {
 }
 
 // Classify 返回命中最多的类别；同分时按 Classes 顺序（央行优先）。
+// 普通分类只扫标题+正文前 260 字，critical 穿透只扫标题+正文前 120 字，
+// 避免长文末尾的关联文章/交叉链接误触发高优推送。
 func (r Rules) Classify(title, content string) (string, []string, bool) {
-	text := strings.ToLower(title + "\n" + content)
+	classifyText := strings.ToLower(title + "\n" + truncateRunes(content, 260))
+	criticalText := strings.ToLower(title + "\n" + truncateRunes(content, 120))
 	best := ""
 	bestHits := 0
 	var bestMatched []string
@@ -104,13 +111,13 @@ func (r Rules) Classify(title, content string) (string, []string, bool) {
 		hits := 0
 		var matched []string
 		for _, keyword := range rule.Keywords {
-			if containsAlias(text, strings.ToLower(keyword)) {
+			if containsAlias(classifyText, strings.ToLower(keyword)) {
 				hits++
 				matched = append(matched, rule.Class+":"+keyword)
 			}
 		}
 		for _, keyword := range rule.Critical {
-			if containsAlias(text, strings.ToLower(keyword)) {
+			if containsAlias(criticalText, strings.ToLower(keyword)) {
 				critical = true
 				matched = append(matched, "critical:"+keyword)
 			}
@@ -123,12 +130,20 @@ func (r Rules) Classify(title, content string) (string, []string, bool) {
 		best = ClassUnclassified
 	}
 	for _, keyword := range r.CriticalKeywords {
-		if containsAlias(text, strings.ToLower(keyword)) {
+		if containsAlias(criticalText, strings.ToLower(keyword)) {
 			critical = true
 			bestMatched = append(bestMatched, "critical:"+keyword)
 		}
 	}
 	return best, bestMatched, critical
+}
+
+func truncateRunes(s string, max int) string {
+	runes := []rune(strings.TrimSpace(s))
+	if max <= 0 || len(runes) <= max {
+		return string(runes)
+	}
+	return string(runes[:max])
 }
 
 // BaseScore 返回类别基础分。

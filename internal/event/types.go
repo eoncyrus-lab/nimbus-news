@@ -25,6 +25,7 @@ const (
 // Class 新闻类别，基础分见 rules.go。
 const (
 	ClassCentralBank   = "central_bank"
+	ClassFiscalPolicy  = "fiscal_policy"
 	ClassDataSurprise  = "data_surprise"
 	ClassGeopolitics   = "geopolitics"
 	ClassSystemicCo    = "systemic_company"

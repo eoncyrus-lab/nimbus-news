@@ -118,6 +118,8 @@ func classLabel(class string) string {
 	switch class {
 	case event.ClassCentralBank:
 		return "央行"
+	case event.ClassFiscalPolicy:
+		return "政策"
 	case event.ClassDataSurprise:
 		return "数据"
 	case event.ClassGeopolitics:

@@ -78,7 +78,7 @@ sources:
       digest: {max_per_day: 0, priority: 50, briefing_target: news_aggregate}
       default: direct
     options:
-      max_age_hours: 2
+      max_age_hours: 4
       send_images: true
       tags: ["机构", "对冲基金", "TradFi"]
 
@@ -248,7 +248,6 @@ sources:
         - "政治局"
         - "国常会"
         - "国务院常务会议"
-        - "特别国债"
         - "平准"
         - "印花税"
         - "货币政策委员会"
@@ -423,7 +422,7 @@ sources:
       digest: {max_per_day: 0, priority: 50, briefing_target: news_aggregate}
       default: direct
     options:
-      max_age_hours: 1
+      max_age_hours: 2
       # 每日要闻汇总会把几十条快讯拼成上万字符的长文；按句切分成 "- " 分点，
       # 短快讯（< bullet_min_runes）保持原样。
       format: "bullets"

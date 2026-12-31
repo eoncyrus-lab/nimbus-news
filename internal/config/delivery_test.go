@@ -223,8 +223,8 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 			}
 		}
 	}
-	if externalRouted != 6 {
-		t.Fatalf("typed external sources=%d, want 6 (RSS)", externalRouted)
+	if externalRouted != 8 {
+		t.Fatalf("typed external sources=%d, want 8 (RSS)", externalRouted)
 	}
 
 	// 价值投资口径：即时直推有每日预算，溢出进 news_aggregate 摘要。
@@ -234,10 +234,10 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 		&routeBandExpectation{maxPerDay: 0, priority: 50, briefingTarget: "news_aggregate"})
 	assertSourcePolicy(t, sources, "bloomberg-markets", 300, nil, nil,
 		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest, nil,
-		&routeBandExpectation{maxPerDay: 3, priority: 50, briefingTarget: "news_aggregate"})
+		&routeBandExpectation{maxPerDay: 8, priority: 50, briefingTarget: "news_aggregate"})
 	assertSourcePolicy(t, sources, "bloomberg-economics", 300, nil, nil,
 		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest, nil,
-		&routeBandExpectation{maxPerDay: 2, priority: 50, briefingTarget: "news_aggregate"})
+		&routeBandExpectation{maxPerDay: 8, priority: 50, briefingTarget: "news_aggregate"})
 	assertSourcePolicy(t, sources, "forexlive-breaking", 120, nil, nil,
 		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDirect,
 		&routeBandExpectation{maxPerDay: 3, priority: 70},
@@ -248,6 +248,14 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 	if src := sources["fed-press"]; src.Routing.CriticalMaxPerDay != 3 {
 		t.Fatalf("fed-press critical_max_per_day=%d want 3", src.Routing.CriticalMaxPerDay)
 	}
+	assertSourcePolicy(t, sources, "ecb-press", 900, nil, nil,
+		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
+		&routeBandExpectation{maxPerDay: 0, priority: 95},
+		&routeBandExpectation{maxPerDay: 2, priority: 60, briefingTarget: "news_aggregate"})
+	assertSourcePolicy(t, sources, "boj-policy", 900, nil, nil,
+		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
+		&routeBandExpectation{maxPerDay: 0, priority: 95},
+		&routeBandExpectation{maxPerDay: 2, priority: 60, briefingTarget: "news_aggregate"})
 }
 
 type routeBandExpectation struct {

@@ -90,6 +90,11 @@ type RSSSource struct {
 	// 缓存空结果同样有意义（纯文字帖不再重复请求页面）。
 	imageMu    sync.Mutex
 	imageCache map[string]imageCacheEntry
+
+	// 跨轮已见条目 ID 缓存：避免无 304 响应的源每轮把 max_age 窗口内的旧条目
+	// 反复吐给 NewsStore / EventEngine / 过滤链（减少 97% 伪重复与写放大）。
+	seenMu  sync.Mutex
+	seenIDs map[string]time.Time
 }
 
 // NewRSSSource 创建 RSS 源
@@ -104,6 +109,7 @@ func NewRSSSource(cfg Config) (Source, error) {
 		linkedBodyMaxChars: 12000,
 		bulletMinRunes:     400,
 		imageCache:         make(map[string]imageCacheEntry),
+		seenIDs:            make(map[string]time.Time),
 	}
 
 	// 解析 allowed_sources 配置
@@ -578,6 +584,22 @@ func (r *RSSSource) Fetch() ([]*model.Message, error) {
 			continue
 		}
 
+		// ID 回退链：GUID -> Link -> Title+发布时间
+		// 部分源（ch2rss.fflow.net、rss-public.bwe-ws.com）不提供 <guid>，
+		// 若直接对空字符串哈希会导致所有条目落到同一 ID，被去重误杀。
+		// 在抓取链接正文/图片前先算 ID 并检查跨轮 seen 缓存，避免重复拉取与写放大。
+		idBasis := item.GUID
+		if idBasis == "" {
+			idBasis = link
+		}
+		if idBasis == "" {
+			idBasis = item.Title + item.PubDate
+		}
+		msgID := hashString(idBasis)
+		if r.isSeen(msgID, time.Now()) {
+			continue
+		}
+
 		if r.fetchLinkedBody {
 			if linkedBody, err := r.fetchLinkedArticleBody(link); err == nil && linkedBody != "" {
 				if r.linkedBodyAppend && cleanContent != "" {
@@ -599,20 +621,9 @@ func (r *RSSSource) Fetch() ([]*model.Message, error) {
 			imageURL = imageURLs[0]
 		}
 
-		// ID 回退链：GUID -> Link -> Title+发布时间
-		// 部分源（ch2rss.fflow.net、rss-public.bwe-ws.com）不提供 <guid>，
-		// 若直接对空字符串哈希会导致所有条目落到同一 ID，被去重误杀
-		idBasis := item.GUID
-		if idBasis == "" {
-			idBasis = link
-		}
-		if idBasis == "" {
-			idBasis = item.Title + item.PubDate
-		}
-
 		msg := &model.Message{
 			Type:       model.TypeNews,
-			ID:         hashString(idBasis),
+			ID:         msgID,
 			Title:      cleanTitle,
 			Content:    cleanContent,
 			Link:       link,
@@ -650,8 +661,76 @@ func (r *RSSSource) Fetch() ([]*model.Message, error) {
 		}
 	}
 
+	if len(messages) > 0 {
+		r.markSeenBatch(messages, time.Now())
+	}
+
 	slog.Info("rss fetched", "source", r.name, "len_messages", len(messages), "images", images)
 	return messages, nil
+}
+
+const rssSeenCacheMaxEntries = 2000
+
+func (r *RSSSource) seenTTL() time.Duration {
+	if r.maxAge > 6*time.Hour {
+		return r.maxAge + time.Hour
+	}
+	return 6 * time.Hour
+}
+
+func (r *RSSSource) isSeen(id string, now time.Time) bool {
+	if id == "" {
+		return false
+	}
+	r.seenMu.Lock()
+	defer r.seenMu.Unlock()
+	if r.seenIDs == nil {
+		return false
+	}
+	exp, ok := r.seenIDs[id]
+	if !ok {
+		return false
+	}
+	if now.After(exp) {
+		delete(r.seenIDs, id)
+		return false
+	}
+	return true
+}
+
+func (r *RSSSource) markSeenBatch(messages []*model.Message, now time.Time) {
+	r.seenMu.Lock()
+	defer r.seenMu.Unlock()
+	if r.seenIDs == nil {
+		return
+	}
+	exp := now.Add(r.seenTTL())
+	for _, msg := range messages {
+		if msg != nil && msg.ID != "" {
+			r.seenIDs[msg.ID] = exp
+		}
+	}
+	if len(r.seenIDs) <= rssSeenCacheMaxEntries {
+		return
+	}
+	for k, v := range r.seenIDs {
+		if now.After(v) {
+			delete(r.seenIDs, k)
+		}
+	}
+	for len(r.seenIDs) > rssSeenCacheMaxEntries {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, v := range r.seenIDs {
+			if oldestKey == "" || v.Before(oldestExp) {
+				oldestKey, oldestExp = k, v
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(r.seenIDs, oldestKey)
+	}
 }
 
 func (r *RSSSource) matchesExcludedLink(link string) bool {
@@ -961,6 +1040,10 @@ func determineDisplaySource(url, author string) string {
 		return "BWEnews"
 	case strings.Contains(url, "federalreserve.gov"):
 		return "Federal Reserve"
+	case strings.Contains(url, "ecb.europa.eu"):
+		return "ECB"
+	case strings.Contains(url, "boj.or.jp"):
+		return "Bank of Japan"
 	case strings.Contains(url, "dj.com"):
 		return "WSJ"
 	case strings.Contains(url, "rsshub.app/twitter"):

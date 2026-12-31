@@ -4,12 +4,9 @@ go 1.26.3
 
 require (
 	github.com/boltdb/bolt v1.3.1
-	github.com/bwmarrin/discordgo v0.29.0
-	github.com/eatmoreapple/openwechat v1.4.10
 	github.com/gin-gonic/gin v1.11.0
 	github.com/go-ego/gse v0.80.3
 	github.com/go-resty/resty/v2 v2.17.2
-	github.com/kljensen/snowball v0.10.0
 	github.com/prometheus/client_golang v1.23.2
 	go.etcd.io/bbolt v1.4.3
 	gopkg.in/yaml.v3 v3.0.1
@@ -17,7 +14,6 @@ require (
 )
 
 require (
-	github.com/gorilla/websocket v1.5.0 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 )

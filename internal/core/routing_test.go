@@ -777,3 +777,61 @@ func (s *crossLaneDigestStore) EnqueueRoutedDigest(context.Context, digest.Route
 	s.digestCalls++
 	return digest.RouteAdmission{Admitted: true, Existing: true, Lane: digest.RouteDirect}, nil
 }
+
+type countingLLMProvider struct {
+	calls int
+}
+
+func (p *countingLLMProvider) Chat(_ context.Context, _ []llm.Message) (string, error) {
+	p.calls++
+	return "【标题】测试\n【正文】->\n【评】中性 | 板块: 宏观 | 标的: 无 | 测试。\n【代码】->\n【相关】财经", nil
+}
+func (p *countingLLMProvider) ChatHeavy(ctx context.Context, msgs []llm.Message) (string, error) {
+	return p.Chat(ctx, msgs)
+}
+func (p *countingLLMProvider) ChatWithTools(_ context.Context, _ []llm.Message, _ []map[string]interface{}) (*llm.Message, error) {
+	p.calls++
+	return &llm.Message{Role: "assistant", Content: "ok"}, nil
+}
+func (p *countingLLMProvider) Think(_ context.Context, _ []llm.Message, _ string) (string, string, error) {
+	p.calls++
+	return "ok", "", nil
+}
+
+type exhaustedPeekDigestStore struct {
+	*typedRoutedStore
+}
+
+func (s *exhaustedPeekDigestStore) PeekRoute(_ context.Context, req digest.RouteRequest) (digest.RouteAdmission, error) {
+	return digest.RouteAdmission{Admitted: false, Lane: req.Lane, Used: req.MaxPerDay, Limit: req.MaxPerDay}, nil
+}
+
+// 验证配额已满时 PeekRoute 在调用 LLM 翻译之前拦截，不产生无效 LLM 调用。
+func TestTypedDigestSkipsLLMWhenQuotaExhausted(t *testing.T) {
+	base := &typedRoutedStore{}
+	provider := &countingLLMProvider{}
+	enhancer := llm.NewNewsEnhancer(provider, llm.EnhancerConfig{Enabled: true, MaxPerHour: 20})
+	engine := &NewsEngine{
+		digestStore: &exhaustedPeekDigestStore{typedRoutedStore: base},
+		enhancer:    enhancer,
+	}
+	attachSuccessfulTypedRouter(engine)
+	routing := &config.SourceRoutingConfig{
+		AIPolicy: config.AIPolicyBypass, OnAIFailure: config.RouteDefaultSilent,
+		Default: config.RouteDefaultDigest,
+		Digest:  &config.RouteBand{MaxPerDay: 2, Priority: 50, BriefingTarget: "news_aggregate"},
+	}
+	msg := &model.Message{ID: "quota-full-1", Title: "Some headline", Content: "Body", Metadata: map[string]interface{}{}}
+	if !engine.routeTypedMessages(context.Background(), "bloomberg-economics", newsSourceInfo{routing: routing, channels: []string{"main"}}, []*model.Message{msg}) {
+		t.Fatal("route failed")
+	}
+	if provider.calls != 0 {
+		t.Fatalf("LLM calls = %d, want 0 when digest quota is already exhausted", provider.calls)
+	}
+	if base.digestCalls != 0 {
+		t.Fatalf("digestCalls = %d, want 0 when pre-check rejected", base.digestCalls)
+	}
+	if got := msg.GetStringMetadata("routing_lane"); got != string(digest.RouteSilent) {
+		t.Fatalf("routing_lane = %q, want silent", got)
+	}
+}

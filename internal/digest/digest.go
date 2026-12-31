@@ -261,6 +261,13 @@ type RoutedStore interface {
 	EnqueueRoutedDigest(context.Context, RouteRequest, *model.Message) (RouteAdmission, error)
 }
 
+// RouteQuotaPeeker is an optional read-only pre-check allowing NewsEngine to
+// skip expensive LLM enhancement when a route is already admitted or its daily
+// quota is exhausted.
+type RouteQuotaPeeker interface {
+	PeekRoute(context.Context, RouteRequest) (RouteAdmission, error)
+}
+
 // TopicStore is the optional topic-aware leasing surface.
 type TopicStore interface {
 	LeaseTopics(context.Context, Briefing, int, time.Duration) (*Lease, error)

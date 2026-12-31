@@ -133,3 +133,38 @@ func TestRSSLastModifiedFallback(t *testing.T) {
 		t.Fatal("second request should carry If-Modified-Since")
 	}
 }
+
+// TestRSSSeenIDDedupAcrossFetches 验证跨轮抓取同一批条目时不重复吐出（消除伪重复与写放大）。
+func TestRSSSeenIDDedupAcrossFetches(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC1123Z)
+	feed := `<?xml version="1.0"?>
+<rss><channel>
+<item><title>Story A</title><link>https://example.com/a</link><pubDate>` + now + `</pubDate></item>
+<item><title>Story B</title><link>https://example.com/b</link><pubDate>` + now + `</pubDate></item>
+</channel></rss>`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(feed))
+	}))
+	defer srv.Close()
+
+	raw, err := NewRSSSource(Config{Name: "test-rss", Type: "rss", URL: srv.URL, Options: map[string]interface{}{"max_age_hours": 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := raw.Fetch()
+	if err != nil {
+		t.Fatalf("first Fetch() error = %v", err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("first fetch expected 2 messages, got %d", len(msgs))
+	}
+	// 第二次上游无 304 返回同样 XML，跨轮 seen 缓存应直接跳过旧条目。
+	msgs, err = raw.Fetch()
+	if err != nil {
+		t.Fatalf("second Fetch() error = %v", err)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("second fetch expected 0 duplicate messages, got %d", len(msgs))
+	}
+}

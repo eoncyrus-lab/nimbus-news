@@ -27,9 +27,7 @@ import (
 	"github.com/Ricaardo/nimbus-os/news/internal/core"
 	"github.com/Ricaardo/nimbus-os/news/internal/digest"
 	"github.com/Ricaardo/nimbus-os/news/internal/event"
-	"github.com/Ricaardo/nimbus-os/news/internal/llm"
 	"github.com/Ricaardo/nimbus-os/news/internal/model"
-	"github.com/Ricaardo/nimbus-os/news/internal/source"
 )
 
 // Server API 服务器
@@ -104,31 +102,15 @@ func (s *Server) registerRoutes() {
 	api.PUT("/config", s.updateConfig)
 	api.POST("/config/reload", s.reloadConfig)
 
-	// LLM 管理
-	api.GET("/llm", s.getLLMConfig)
-	api.PUT("/llm", s.updateLLMConfig)
-	api.POST("/llm/test", s.testLLMConnection)
-
-	// 渠道管理
+	// 渠道只读查询
 	api.GET("/channels", s.listChannels)
-	api.POST("/channels", s.createChannel)
 	api.GET("/channels/:name", s.getChannel)
-	api.PUT("/channels/:name", s.updateChannel)
-	api.POST("/channels/:name/toggle", s.toggleChannel)
 
 	// 子系统配置
 	api.GET("/config/filters", s.getFiltersConfig)
 	api.PUT("/config/filters", s.updateFiltersConfig)
-	api.GET("/config/alert", s.getAlertConfig)
-	api.PUT("/config/alert", s.updateAlertConfig)
 	api.GET("/config/health", s.getHealthConfig)
 	api.PUT("/config/health", s.updateHealthConfig)
-
-	// Discord 优化管理
-	api.GET("/discord/status", s.getDiscordStatus)
-	api.GET("/discord/threads", s.getDiscordThreads)
-	api.POST("/discord/threads/cleanup", s.cleanupDiscordThreads)
-	api.GET("/discord/dedup/stats", s.getDiscordDedupStats)
 
 	// 数据源管理
 	api.GET("/sources", s.listSources)
@@ -143,16 +125,13 @@ func (s *Server) registerRoutes() {
 	api.POST("/sources/:name/toggle", s.toggleSource)
 	api.POST("/sources/:name/trigger", s.triggerSource)
 	api.POST("/sources/:name/fetch", s.fetchSource)
-	api.GET("/sources/types", s.getSourceTypes)
 
 	// 数据源健康监控
 	api.GET("/sources/health", s.getSourcesHealth)
 	api.GET("/sources/:name/health", s.getSourceHealth)
 	api.POST("/sources/:name/health/reset", s.resetSourceHealth)
 
-	// API 密钥管理
-	api.GET("/keys", s.listKeys)
-	api.PUT("/keys", s.updateKey)
+	// 宏观数据查询
 	api.GET("/macro/overview", s.getMacroOverview)
 	api.GET("/macro/series", s.getMacroSeries)
 
@@ -162,17 +141,8 @@ func (s *Server) registerRoutes() {
 	api.GET("/runtime", s.getRuntime)
 	api.POST("/runtime/promote", s.promoteRuntimeHandler)
 
-	// 调试：获取原始消息样例
-	api.GET("/debug/messages", s.getDebugMessages)
-
-	// 结构化查询：供下游(SDK bot / news-bridge)拉取任意/全部源的最近消息
-	//   GET /api/news            → 全部源最近 limit 条
-	//   GET /api/news?source=X   → 指定源最近 limit 条
-	//   GET /api/news?limit=N    → 默认 50，最大 1000
+	// 结构化查询：供下游拉取任意/全部源的最近消息
 	api.GET("/news", s.getNews)
-
-	// 聚合报告历史
-	api.GET("/reports", s.getReports)
 
 	api.GET("/digest/stats", s.getDigestStats)
 	api.GET("/digest/items", s.getDigestItems)
@@ -915,65 +885,6 @@ func (s *Server) getChannel(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"channel": chCfg})
 }
 
-func (s *Server) updateChannel(c *gin.Context) {
-	name := c.Param("name")
-
-	var chCfg config.ChannelConfig
-	if err := c.ShouldBindJSON(&chCfg); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 确保名称一致
-	chCfg.Name = name
-
-	if err := s.configManager.UpdateChannel(name, chCfg); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 通知渠道管理器更新
-	if s.channelManager != nil {
-		if chCfg.IsEnabled() {
-			s.channelManager.EnableChannel(name)
-		} else {
-			s.channelManager.DisableChannel(name)
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "channel updated"})
-}
-
-func (s *Server) toggleChannel(c *gin.Context) {
-	name := c.Param("name")
-
-	var req struct {
-		Enabled bool `json:"enabled"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if err := s.configManager.ToggleChannel(name, req.Enabled); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 通知渠道管理器
-	if s.channelManager != nil {
-		if req.Enabled {
-			s.channelManager.EnableChannel(name)
-		} else {
-			s.channelManager.DisableChannel(name)
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": fmt.Sprintf("channel %s %s", name, map[bool]string{true: "enabled", false: "disabled"}[req.Enabled]),
-	})
-}
-
 func (s *Server) listSources(c *gin.Context) {
 	cfg := s.configManager.Get()
 
@@ -1227,29 +1138,6 @@ func (s *Server) getStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, status)
 }
 
-// getDebugMessages 获取原始消息样例（调试用）
-func (s *Server) getDebugMessages(c *gin.Context) {
-	if s.newsEngine == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "news engine not available"})
-		return
-	}
-
-	// 从 NewsStore 获取最近的消息
-	newsStore := s.newsEngine.GetNewsStore()
-	if newsStore == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "news store not available"})
-		return
-	}
-
-	// 获取最近的消息（News 结构已有 JSON tag）
-	messages := newsStore.GetRecent(c.Request.Context(), 50)
-
-	c.JSON(http.StatusOK, gin.H{
-		"count":    len(messages),
-		"messages": messages,
-	})
-}
-
 // === 数据源健康监控 API ===
 
 // getSourcesHealth 获取所有数据源的健康状态
@@ -1329,109 +1217,6 @@ func (s *Server) resetSourceHealth(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("health stats for source %s reset", name)})
-}
-
-// === Discord Admin API ===
-
-func (s *Server) getDiscordStatus(c *gin.Context) {
-	if s.channelManager == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "channel manager not available"})
-		return
-	}
-
-	ch, ok := s.channelManager.Get("discord-push")
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "discord-push channel not found"})
-		return
-	}
-
-	type discordChannel interface {
-		GetThreadPoolStatus() map[string]interface{}
-	}
-
-	resp := map[string]interface{}{
-		"channel": ch.Name(),
-		"type":    ch.Type(),
-	}
-
-	if dc, ok := ch.(discordChannel); ok {
-		resp["threadPool"] = dc.GetThreadPoolStatus()
-	}
-
-	c.JSON(http.StatusOK, resp)
-}
-
-func (s *Server) getDiscordThreads(c *gin.Context) {
-	if s.channelManager == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "channel manager not available"})
-		return
-	}
-
-	ch, ok := s.channelManager.Get("discord-push")
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "discord-push channel not found"})
-		return
-	}
-
-	type discordThreadGetter interface {
-		GetAllThreads() map[string]interface{}
-	}
-
-	if dt, ok := ch.(discordThreadGetter); ok {
-		c.JSON(http.StatusOK, gin.H{"threads": dt.GetAllThreads()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"threads": []interface{}{}})
-}
-
-func (s *Server) cleanupDiscordThreads(c *gin.Context) {
-	if s.channelManager == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "channel manager not available"})
-		return
-	}
-
-	ch, ok := s.channelManager.Get("discord-push")
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "discord-push channel not found"})
-		return
-	}
-
-	type discordThreadCleaner interface {
-		CleanupInactive() int
-	}
-
-	if dc, ok := ch.(discordThreadCleaner); ok {
-		count := dc.CleanupInactive()
-		c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("cleaned %d inactive threads", count)})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "cleanup not supported"})
-}
-
-func (s *Server) getDiscordDedupStats(c *gin.Context) {
-	if s.channelManager == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "channel manager not available"})
-		return
-	}
-
-	ch, ok := s.channelManager.Get("discord-push")
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "discord-push channel not found"})
-		return
-	}
-
-	type discordDedupStats interface {
-		GetDedupStats() map[string]interface{}
-	}
-
-	if dd, ok := ch.(discordDedupStats); ok {
-		c.JSON(http.StatusOK, dd.GetDedupStats())
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"stats": "not available"})
 }
 
 // === 新增数据源 API ===
@@ -1524,11 +1309,6 @@ func (s *Server) deleteSource(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("source %s deleted", name)})
-}
-
-// getSourceTypes 获取已注册的 source type 列表
-func (s *Server) getSourceTypes(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"types": source.ListTypes()})
 }
 
 // getSchedule 返回所有定时调度源的调度信息
@@ -1631,198 +1411,6 @@ func maskString(s string) string {
 	return "***"
 }
 
-// getLLMConfig 获取 LLM 配置（脱敏处理后返回）
-func (s *Server) getLLMConfig(c *gin.Context) {
-	cfg := s.configManager.Get()
-	cp := *cfg
-	cp.LLM.APIKey = maskString(cp.LLM.APIKey)
-	c.JSON(http.StatusOK, gin.H{"llm": cp.LLM})
-}
-
-// updateLLMConfig 更新 LLM 配置
-func (s *Server) updateLLMConfig(c *gin.Context) {
-	var llmCfg config.LLMConfig
-	if err := c.ShouldBindJSON(&llmCfg); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if err := s.configManager.UpdateLLM(llmCfg); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "LLM config updated"})
-}
-
-// testLLMConnection 测试 LLM 连接
-func (s *Server) testLLMConnection(c *gin.Context) {
-	var req struct {
-		Provider string `json:"provider"`
-		APIURL   string `json:"api_url"`
-		APIKey   string `json:"api_key"`
-		Model    string `json:"model"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if req.APIURL == "" || req.APIKey == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "api_url and api_key are required"})
-		return
-	}
-
-	llmCfg := llm.Config{
-		Provider: req.Provider,
-		APIURL:   req.APIURL,
-		APIKey:   req.APIKey,
-		Model:    req.Model,
-	}
-	provider := llm.NewOpenAIProvider(llmCfg)
-	ctx := c.Request.Context()
-
-	msg, err := provider.ChatWithTools(ctx, []llm.Message{
-		{Role: "user", Content: "Hi"},
-	}, nil)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"ok": false, "error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"ok": true, "response": msg.Content})
-}
-
-// === API 密钥管理 ===
-
-type keyEntry struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Category string `json:"category"`
-	Value    string `json:"value"`
-	Enabled  bool   `json:"enabled"`
-}
-
-// listKeys 聚合返回所有外部 API 密钥
-func (s *Server) listKeys(c *gin.Context) {
-	cfg := s.configManager.Get()
-	keys := make([]keyEntry, 0)
-
-	// LLM API key
-	if cfg.LLM.APIKey != "" || cfg.LLM.APIURL != "" {
-		keys = append(keys, keyEntry{
-			ID:       "llm:api_key",
-			Name:     "LLM API Key",
-			Category: "LLM",
-			Value:    maskString(cfg.LLM.APIKey),
-			Enabled:  true,
-		})
-	}
-
-	// Source API keys
-	for _, src := range cfg.Sources {
-		if v, ok := src.Options["api_key"].(string); ok && v != "" {
-			keys = append(keys, keyEntry{
-				ID:       fmt.Sprintf("source:%s:api_key", src.Name),
-				Name:     fmt.Sprintf("%s API Key", src.Name),
-				Category: "数据源",
-				Value:    maskString(v),
-				Enabled:  src.IsEnabled(),
-			})
-		}
-	}
-
-	// Channel webhooks and secret options
-	sensitiveOpts := []string{"bot_token", "app_id", "app_secret", "encrypt_key", "verification_token"}
-	for _, ch := range cfg.Channels {
-		if ch.Webhook != "" {
-			keys = append(keys, keyEntry{
-				ID:       fmt.Sprintf("channel:%s:webhook", ch.Name),
-				Name:     fmt.Sprintf("%s Webhook", ch.Name),
-				Category: "渠道",
-				Value:    maskString(ch.Webhook),
-				Enabled:  ch.IsEnabled(),
-			})
-		}
-		for _, key := range sensitiveOpts {
-			if v, ok := ch.Options[key].(string); ok && v != "" {
-				keys = append(keys, keyEntry{
-					ID:       fmt.Sprintf("channel:%s:%s", ch.Name, key),
-					Name:     fmt.Sprintf("%s %s", ch.Name, key),
-					Category: "渠道",
-					Value:    maskString(v),
-					Enabled:  ch.IsEnabled(),
-				})
-			}
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{"keys": keys})
-}
-
-// updateKey 更新单个 API 密钥（id 通过请求体传入，避免 URL 路径中的冒号冲突）
-func (s *Server) updateKey(c *gin.Context) {
-	var req struct {
-		ID    string `json:"id"`
-		Value string `json:"value"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if req.ID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "id is required"})
-		return
-	}
-
-	if req.Value == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "value is required"})
-		return
-	}
-
-	// 检测是否为脱敏值（未修改），拒绝更新
-	if req.Value == maskString(req.Value) && len(req.Value) > 8 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "value appears to be masked, please provide the full key"})
-		return
-	}
-
-	if err := s.configManager.UpdateKey(req.ID, req.Value); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "key updated"})
-}
-
-// === 渠道创建 ===
-
-// createChannel 新增渠道
-func (s *Server) createChannel(c *gin.Context) {
-	var chCfg config.ChannelConfig
-	if err := c.ShouldBindJSON(&chCfg); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if chCfg.Name == "" || chCfg.Type == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "name and type are required"})
-		return
-	}
-
-	if err := s.configManager.AddChannel(chCfg); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// 通知渠道管理器
-	if s.channelManager != nil && chCfg.IsEnabled() {
-		s.channelManager.EnableChannel(chCfg.Name)
-	}
-
-	c.JSON(http.StatusCreated, gin.H{"message": "channel created", "name": chCfg.Name})
-}
-
 // === 子系统配置 API ===
 
 func (s *Server) getFiltersConfig(c *gin.Context) {
@@ -1844,26 +1432,6 @@ func (s *Server) updateFiltersConfig(c *gin.Context) {
 
 	// 过滤器链在启动时构建，运行时不重建：如实告知需要重启，不能声称已生效。
 	c.JSON(http.StatusOK, gin.H{"message": "filters config saved", "restart_required": []string{"filters"}})
-}
-
-func (s *Server) getAlertConfig(c *gin.Context) {
-	cfg := s.configManager.Get()
-	c.JSON(http.StatusOK, gin.H{"alert": cfg.Alert})
-}
-
-func (s *Server) updateAlertConfig(c *gin.Context) {
-	var alert config.AlertConfig
-	if err := c.ShouldBindJSON(&alert); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if err := s.configManager.UpdateAlert(alert); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "alert config saved", "restart_required": []string{"alert"}})
 }
 
 func (s *Server) getHealthConfig(c *gin.Context) {
@@ -1902,81 +1470,6 @@ func configToCoreSourceConfig(cfg config.SourceConfig) core.SourceConfig {
 		Enabled:         cfg.Enabled,
 		Options:         cfg.Options,
 	}
-}
-
-// getReports 返回最近 N 条聚合报告
-// GET /api/reports?type=us-macro-report&limit=7
-// type 为空时返回所有报告类型
-func (s *Server) getReports(c *gin.Context) {
-	if s.newsEngine == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "news engine not available"})
-		return
-	}
-	newsStore := s.newsEngine.GetNewsStore()
-	if newsStore == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "news store not available"})
-		return
-	}
-
-	reportType := c.Query("type")
-	limit := 20
-	if l, err := strconv.Atoi(c.DefaultQuery("limit", "20")); err == nil && l > 0 && l <= 200 {
-		limit = l
-	}
-
-	// 实际注册的报告源(2026-08-02:blockbeats-evening 并入 news-aggregate-*)
-	reportSources := map[string]bool{
-		"us-macro-report":        true,
-		"pre-market-briefing":    true,
-		"closing-briefing":       true,
-		"us-preview":             true,
-		"news-aggregate-morning": true,
-		"news-aggregate-evening": true,
-	}
-
-	// 如果指定了 type, 直接 GetBySource
-	var results []map[string]interface{}
-	if reportType != "" {
-		if !reportSources[reportType] {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid type, must be one of report sources"})
-			return
-		}
-		list := newsStore.GetBySource(c.Request.Context(), reportType, limit)
-		for _, n := range list {
-			results = append(results, map[string]interface{}{
-				"id":          n.ID,
-				"source":      n.Source,
-				"title":       n.Title,
-				"content":     n.Content,
-				"tags":        n.Tags,
-				"create_time": n.CreateTime,
-			})
-		}
-	} else {
-		// 扫所有报告源, 按时间合并排序
-		recent := newsStore.GetRecent(c.Request.Context(), 200)
-		for _, n := range recent {
-			if !reportSources[n.Source] {
-				continue
-			}
-			results = append(results, map[string]interface{}{
-				"id":          n.ID,
-				"source":      n.Source,
-				"title":       n.Title,
-				"content":     n.Content,
-				"tags":        n.Tags,
-				"create_time": n.CreateTime,
-			})
-			if len(results) >= limit {
-				break
-			}
-		}
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"count":   len(results),
-		"reports": results,
-	})
 }
 
 // SetRuntimeRole 记录本实例角色（active|standby|admin），用于只读/可写门禁。

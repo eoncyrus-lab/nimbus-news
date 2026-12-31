@@ -13,9 +13,8 @@ store:
 
 # ── Channels ──────────────────────────────────────────────────────────────────
 
-# 全量镜像：把所有通过过滤的新闻额外推一份到这些渠道。
-# 留空 [] 关闭镜像。
-mirror_channels: ["wechat-main"]
+# 全量镜像：已清空（各源 sinks 均已显式指定渠道，避免冗余）。
+mirror_channels: []
 
 channels:
   - name: "wechat-main"
@@ -131,6 +130,60 @@ sources:
         - "discount rate"
       tags: ["央行", "货币政策", "Fed"]
 
+  # 欧洲央行（ECB）官方新闻稿 —— 仅放行利率决议、货币政策声明、管委会重要表态
+  - name: "ecb-press"
+    type: "rss"
+    url: "https://www.ecb.europa.eu/rss/press.html"
+    interval: 900
+    sinks: ["wechat-main", "discord-webhook"]
+    routing:
+      critical: true
+      critical_max_per_day: 2
+      ai_policy: bypass
+      on_ai_failure: silent
+      direct: {max_per_day: 0, priority: 95}
+      digest: {max_per_day: 2, priority: 60, briefing_target: news_aggregate}
+      default: digest
+    options:
+      max_age_hours: 12
+      fetch_linked_body: false
+      require_keywords:
+        - "Monetary policy"
+        - "interest rate"
+        - "Governing Council"
+        - "rate decision"
+        - "inflation"
+        - "liquidity"
+        - "Lagarde"
+        - "Schnabel"
+      tags: ["央行", "货币政策", "ECB"]
+
+  # 日本央行（BOJ）官方更新 —— 严格过滤，仅放行货币政策决议、展望与会议纪要
+  - name: "boj-policy"
+    type: "rss"
+    url: "https://www.boj.or.jp/en/rss/whatsnew.xml"
+    interval: 900
+    sinks: ["wechat-main", "discord-webhook"]
+    routing:
+      critical: true
+      critical_max_per_day: 2
+      ai_policy: bypass
+      on_ai_failure: silent
+      direct: {max_per_day: 0, priority: 95}
+      digest: {max_per_day: 2, priority: 60, briefing_target: news_aggregate}
+      default: digest
+    options:
+      max_age_hours: 12
+      fetch_linked_body: false
+      require_keywords:
+        - "Monetary Policy"
+        - "Statement on Monetary Policy"
+        - "Summary of Opinions"
+        - "Outlook for Economic Activity"
+        - "Minutes of the Monetary Policy"
+        - "Governor"
+      tags: ["央行", "货币政策", "BOJ"]
+
   # Bloomberg 官方 RSS；仅进入美盘前瞻 digest，不抓取文章正文。
   - name: "bloomberg-markets"
     type: "rss"
@@ -141,7 +194,7 @@ sources:
       # AI 只做翻译，不参与路由：全部进聚合，受 digest 配额约束。
       ai_policy: bypass
       on_ai_failure: silent
-      digest: {max_per_day: 3, priority: 50, briefing_target: news_aggregate}
+      digest: {max_per_day: 8, priority: 50, briefing_target: news_aggregate}
       default: digest
     options:
       max_age_hours: 4
@@ -151,6 +204,20 @@ sources:
         - "/live/"
         - "/newsletters/"
         - "/podcasts/"
+      exclude_keywords:
+        - "dairy"
+        - "protein craze"
+        - "dune:"
+        - "restaurant"
+        - "shake shack"
+        - "anti-laundering"
+        - "fines "
+        - "coalition"
+        - "umno"
+        - "family feud"
+        - "podcast"
+        - "masters in business"
+        - "wealth care"
       tags: ["市场", "并购", "Bloomberg"]
 
   - name: "bloomberg-economics"
@@ -162,7 +229,7 @@ sources:
       # AI 只做翻译，不参与路由：全部进聚合，受 digest 配额约束。
       ai_policy: bypass
       on_ai_failure: silent
-      digest: {max_per_day: 2, priority: 50, briefing_target: news_aggregate}
+      digest: {max_per_day: 8, priority: 50, briefing_target: news_aggregate}
       default: digest
     options:
       max_age_hours: 4
@@ -172,6 +239,19 @@ sources:
         - "/live/"
         - "/newsletters/"
         - "/podcasts/"
+      exclude_keywords:
+        - "nigeria"
+        - "pakistan"
+        - "senegal"
+        - "durban"
+        - "south africa"
+        - "philippines"
+        - "kenya"
+        - "ghana"
+        - "zambia"
+        - "sri lanka"
+        - "schwab"
+        - "davos"
       tags: ["宏观", "经济", "Bloomberg"]
 
   # ForexLive（investingLive 前身）突发快讯 —— 投行级宏观快讯：经济数据 vs 预期、地缘事件
@@ -212,12 +292,10 @@ sources:
   # 每条消息 = 该时段的行情 + 宏观 + 日历 + 事件 + 资讯摘要，成员由现有源类型组装。
   # 盘中多槽（竞价/开盘/午盘/收盘），周度版次周日 20:00；成员失败只降级该段。
 
-  # A 股盘中多槽：竞价 09:20 / 开盘 09:40 / 午盘 11:35 / 收盘 15:05。
-  # 每个槽都重新租 digest（只取新到资讯），所以不是简单重复上一槽。
-  # 盘后竞价 15:30 只影响科创板/创业板固定价交易，价值低且 16:10 有完整收盘报告，故不单独设槽。
+  # A 股盘中双槽：盘前 09:20 / 午盘 11:35（精简原 4 槽，减少重复打扰）。
   - name: "session-morning"
     type: "session"
-    schedule: ["09:20", "09:40", "11:35", "15:05"]
+    schedule: ["09:20", "11:35"]
     sinks: ["wechat-main", "discord-webhook"]
     options:
       session: "morning"
@@ -403,7 +481,7 @@ sources:
 # active = 判定接管 typed routing：instant 直推、defer 进 news_aggregate、其余丢弃
 #          （active 会改变线上推送，切换前先用 shadow 数据核对预算与误判）
 events:
-  mode: "shadow"
+  mode: "active"
   location: "Asia/Shanghai"
   quiet_start: "23:30"
   quiet_end: "07:00"
@@ -477,7 +555,8 @@ filters:
       # 2026-11-04：walter-bloomberg 加入跨源去重组，避免同一标题被 bwe-tradfi 与
       # 快讯源各推一遍；trump-rss / first-squawk 已移除。
       - ["bwe-tradfi", "forexlive-breaking",
-         "fed-press", "bloomberg-markets", "bloomberg-economics"]
+         "fed-press", "ecb-press", "boj-policy",
+         "bloomberg-markets", "bloomberg-economics"]
     semantic:
       enabled: true
       threshold: 0.75
@@ -525,17 +604,9 @@ source_health:
   enabled: true
   degraded_threshold: 3
   unhealthy_threshold: 5
-  # 高频源（间隔 ≤5 分钟）连续抓取 0 条也降级：上游停更/过滤过严不会让 Fetch 报错。
-  empty_degraded_threshold: 6
+  # 关闭空转降级（0）：RSS 跨轮 seen-ID 去重与非交易时段空抓属正常行为，只对真实错误降级。
+  empty_degraded_threshold: 0
   recovery_interval: 300
   renotify_interval: 21600   # 持续 unhealthy 期间每 6h 重复告警
   # 健康状态只写入日志与 /metrics，不推送任何消息。
   notify_channels: []
-
-# ── Alert ─────────────────────────────────────────────────────────────────────
-
-alert:
-  enabled: true
-  check_interval: 30
-  max_alerts_per_user: 50
-  default_cooldown: 300

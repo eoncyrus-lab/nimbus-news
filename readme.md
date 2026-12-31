@@ -6,9 +6,9 @@
   </picture>
 </p>
 
-<p align="center"><sub><code>Go</code> · <code>Vue</code> · <code>LLM</code> · <code>Market Intelligence</code></sub></p>
+<p align="center"><sub><code>Go</code> · <code>LLM</code> · <code>Market Intelligence</code></sub></p>
 
-`nimbus-news` 是一个个人投资信息聚合平台，负责拉取市场新闻、A 股聚合报告、行情快照和 LLM 点评，并通过企业微信、Discord、Telegram 等渠道推送。
+`nimbus-news` 是一个个人投资信息聚合平台，负责拉取市场新闻、A 股聚合报告、行情快照和 LLM 点评，并通过企业微信、Discord Webhook 推送。
 
 ## 当前结构
 
@@ -17,17 +17,13 @@ cmd/platform/              # 唯一服务入口
 cmd/source-dump/           # 逐源拉取并输出格式快照（核对用，不落库不推送）
 internal/source/           # 数据源与时段简报
 internal/channel/          # 推送渠道
-internal/market/           # 行情适配器与缓存
-internal/api/              # 管理后台 API
-internal/config/           # YAML 配置加载与热更新
-scripts/                   # 定时报告依赖的 Python 脚本（akshare/ecocal）
-web/                       # Vue 管理后台
-docs/                      # 部署、架构与维护文档
+scripts/                   # 定时报告依赖的 Python 脚本（akshare/ecocal/yfinance）
+docs/                      # 部署与维护文档
 ```
 
 ## 配置约定
 
-- `config.platform.yaml.example`: 当前 11 源/2 渠道拓扑的无密钥模板
+- `config.platform.yaml.example`: 当前 13 源/2 渠道拓扑的无密钥模板
 - `config.platform.yaml`: 本机运行配置（含 `${VAR}` 引用），已加入 `.gitignore`（`make init` 从模板生成）
 - `config.dump.yaml`: source-dump 用配置，`make dump-config` 从模板生成，已加入 `.gitignore`
 - `.env.example`: 可提交的环境变量模板
@@ -77,7 +73,6 @@ make run                  # 前台运行（默认 127.0.0.1:8081）
 make test
 make dump-config          # 生成 source-dump 用配置
 make config-diff CONFIG=config.platform.yaml  # 对比模板
-make dev-frontend         # Vue 管理后台（localhost:3000）
 ```
 
 管理 API 只监听 loopback。若设置了 `NIMBUS_ADMIN_TOKEN`，管理路径必须带

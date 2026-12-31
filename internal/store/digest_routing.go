@@ -338,6 +338,80 @@ func (s *DigestStore) EnqueueRoutedDigest(ctx context.Context, request digest.Ro
 	return s.admitRoute(ctx, request, msg)
 }
 
+// PeekRoute performs a read-only check of whether request would be admitted
+// without mutating quotas or records. Used to skip LLM calls for already-seen
+// or quota-exhausted messages.
+func (s *DigestStore) PeekRoute(ctx context.Context, request digest.RouteRequest) (digest.RouteAdmission, error) {
+	if err := contextError(ctx); err != nil {
+		return digest.RouteAdmission{}, err
+	}
+	if strings.TrimSpace(request.Source) == "" || strings.TrimSpace(request.MessageID) == "" ||
+		!request.Lane.Valid() || request.MaxPerDay < 0 {
+		return digest.RouteAdmission{}, fmt.Errorf("digest route peek: invalid request")
+	}
+	now := s.now().UTC()
+	date := now.In(digestShanghai).Format("2006-01-02")
+	admissionKey := routeAdmissionKey(date, request.Source, request.MessageID)
+	if request.Lane == digest.RouteDirect {
+		admissionKey = directAdmissionKey(request.Source, request.MessageID)
+	}
+	quotaKey := routeQuotaKey(date, request.Source, request.Lane)
+	result := digest.RouteAdmission{Lane: request.Lane, Limit: request.MaxPerDay}
+	err := s.db.View(func(tx *bolt.Tx) error {
+		admissions := tx.Bucket([]byte(digestRouteAdmissionsBucket))
+		quotas := tx.Bucket([]byte(digestRouteQuotaBucket))
+		if admissions == nil || quotas == nil {
+			result.Admitted = true
+			return nil
+		}
+		raw := admissions.Get(admissionKey)
+		if request.Lane == digest.RouteDirect {
+			_, raw = findDirectRecord(admissions, request.Source, request.MessageID)
+			if raw == nil {
+				_, raw = findSameDayRouteRecord(admissions, date, request.Source, request.MessageID)
+			}
+		} else if request.Lane == digest.RouteDigest && raw == nil {
+			if _, candidateRaw := findDirectRecord(admissions, request.Source, request.MessageID); candidateRaw != nil {
+				var direct routeAdmissionRecord
+				if json.Unmarshal(candidateRaw, &direct) == nil && direct.Lane == digest.RouteDirect &&
+					direct.Source == request.Source && direct.MessageID == request.MessageID {
+					raw = candidateRaw
+				}
+			}
+		}
+		if raw != nil {
+			var existing routeAdmissionRecord
+			if err := json.Unmarshal(raw, &existing); err != nil {
+				return fmt.Errorf("decode route admission: %w", err)
+			}
+			result.Admitted = true
+			result.Existing = true
+			result.Lane = existing.Lane
+			result.Limit = existing.Limit
+			result.Used = readRouteQuota(quotas.Get(routeQuotaKey(existing.Date, request.Source, existing.Lane)))
+			result.Completed = !existing.CompletedAt.IsZero()
+			result.Channels = pendingDirectChannels(existing)
+			return nil
+		}
+		used := readRouteQuota(quotas.Get(quotaKey))
+		result.Used = used
+		if !request.Critical && request.MaxPerDay > 0 && used >= request.MaxPerDay {
+			return nil
+		}
+		if request.Critical && request.CriticalMaxPerDay > 0 {
+			criticalUsed := readRouteQuota(quotas.Get(routeCriticalQuotaKey(date, request.Source)))
+			if criticalUsed >= request.CriticalMaxPerDay {
+				result.Used = criticalUsed
+				result.Limit = request.CriticalMaxPerDay
+				return nil
+			}
+		}
+		result.Admitted = true
+		return nil
+	})
+	return result, err
+}
+
 func (s *DigestStore) admitRoute(ctx context.Context, request digest.RouteRequest, msg *model.Message) (digest.RouteAdmission, error) {
 	if err := contextError(ctx); err != nil {
 		return digest.RouteAdmission{}, err

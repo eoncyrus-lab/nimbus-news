@@ -8,7 +8,7 @@
 
 .PHONY: help init build-native run test vet install-mac uninstall-mac \
         mac-bootstrap mac-restart mac-status mac-logs dump-config config-diff \
-        backup restore python-deps dev-backend dev-frontend health
+        backup restore python-deps dev-backend health
 
 .DEFAULT_GOAL := help
 
@@ -138,6 +138,3 @@ python-deps:
 
 dev-backend:
 	go run ./cmd/platform -config "$(CONFIG)"
-
-dev-frontend:
-	@cd web && npm run dev

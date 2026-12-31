@@ -16,15 +16,11 @@ import (
 
 	"github.com/Ricaardo/nimbus-os/datasources/market"
 
-	"github.com/Ricaardo/nimbus-os/news/internal/alert"
 	"github.com/Ricaardo/nimbus-os/news/internal/api"
 	"github.com/Ricaardo/nimbus-os/news/internal/bootstrap"
 	"github.com/Ricaardo/nimbus-os/news/internal/channel"
 	_ "github.com/Ricaardo/nimbus-os/news/internal/channel/discord"
-	_ "github.com/Ricaardo/nimbus-os/news/internal/channel/telegram"
 	_ "github.com/Ricaardo/nimbus-os/news/internal/channel/wechat"
-	_ "github.com/Ricaardo/nimbus-os/news/internal/channel/wxofficial"
-	_ "github.com/Ricaardo/nimbus-os/news/internal/channel/wxpersonal"
 	"github.com/Ricaardo/nimbus-os/news/internal/config"
 	"github.com/Ricaardo/nimbus-os/news/internal/core"
 	"github.com/Ricaardo/nimbus-os/news/internal/llm"
@@ -44,7 +40,6 @@ type App struct {
 	stores   *bootstrap.Stores
 	marketDB *store.MarketDB
 	router   *core.Router
-	alert    *alert.Engine
 	market   *market.CachedService
 	channels *channel.Manager
 	llm      llm.Provider
@@ -54,7 +49,6 @@ type App struct {
 	runMu      sync.Mutex
 	runStarted bool
 	routerOn   bool
-	alertOn    bool
 	closeOnce  sync.Once
 	closeErr   error
 }
@@ -109,11 +103,6 @@ func New(options Options) (*App, error) {
 	}
 
 	marketDB := bootstrap.InitMarketDB("data/market.db")
-	alertEngine, err := bootstrap.InitAlert(cfg, stores.DB, marketService)
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("platformapp: init alert: %w", err)
-	}
 	listener, err := net.Listen("tcp", options.ListenAddr)
 	if err != nil {
 		if marketDB != nil {
@@ -162,20 +151,13 @@ func New(options Options) (*App, error) {
 
 	app := &App{
 		listener: listener, server: server, stores: stores, marketDB: marketDB,
-		router: router, alert: alertEngine, market: marketService, channels: channels,
+		router: router, market: marketService, channels: channels,
 		llm: llmProvider, options: options, role: role,
 	}
-	// 人工提升：standby → active 时补齐 active 专属后台（源调度、digest 投递、价格告警）。
+	// 人工提升：standby → active 时补齐 active 专属后台（源调度、digest 投递）。
 	server.SetPromoteFunc(func() bool {
 		if !router.Promote() {
 			return false
-		}
-		if app.alert != nil && !app.alertOn {
-			if err := app.alert.Start(context.Background()); err != nil {
-				slog.Error("alert start after promote failed", "error", err)
-			} else {
-				app.alertOn = true
-			}
 		}
 		app.role = config.RoleActive
 		return true
@@ -223,14 +205,6 @@ func (a *App) Run(ctx context.Context) error {
 		_ = a.Close()
 		return fmt.Errorf("platformapp: start router: %w", err)
 	}
-	// 价格告警同样只在 active 实例运行，standby 不产生任何外部动作。
-	if a.alert != nil && a.isActive() {
-		if err := a.alert.Start(ctx); err != nil {
-			_ = a.Close()
-			return fmt.Errorf("platformapp: start alert: %w", err)
-		}
-		a.alertOn = true
-	}
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- a.server.Serve(a.listener) }()
@@ -256,9 +230,6 @@ func (a *App) Close() error {
 			if err := a.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				errs = append(errs, err)
 			}
-		}
-		if a.alertOn {
-			a.alert.Stop()
 		}
 		if a.routerOn {
 			a.router.Stop()

@@ -19,10 +19,8 @@ func TestManagementEndpointsRejectUntrustedBrowserOrigins(t *testing.T) {
 	server := newConfigTestServer(t)
 	for _, path := range []string{
 		"/api/config",
-		"/api/llm",
 		"/api/channels",
 		"/api/sources",
-		"/api/keys",
 		"/api/digest/stats",
 		"/api/status",
 		"/api/schedule",

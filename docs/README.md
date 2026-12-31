@@ -13,5 +13,5 @@
 - 密钥只维护 `.env.example`，本地实际密钥为 `.env`
 - 服务入口只保留 `cmd/platform`
 - 部署入口：`Makefile` + `deploy/`（仅 Mac launchd；通用 Linux/VPS 方案见 deployment.md；Docker 与 VPS 专用脚本已删除）
-- `data/`、`bin/`、`web/node_modules/`、`.venv/` 和根目录二进制不提交
+- `data/`、`bin/`、`.venv/` 和根目录二进制不提交
 - 已完成或失效的历史分析、竞品、宣传和一次性报告不再保留在仓库

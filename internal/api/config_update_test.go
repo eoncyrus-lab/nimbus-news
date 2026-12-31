@@ -193,7 +193,7 @@ func TestSessionBriefingSourcesConfigured(t *testing.T) {
 		sched   []string
 		session string
 	}{
-		{"session-morning", []string{"09:20", "09:40", "11:35", "15:05"}, "morning"},
+		{"session-morning", []string{"09:20", "11:35"}, "morning"},
 		{"session-close", []string{"16:10"}, "close"},
 		{"session-us", []string{"21:00", "22:00"}, "us"},
 		{"session-us-close", []string{"08:05", "09:05"}, "us_close"},
@@ -264,7 +264,6 @@ func TestConfigSectionUpdatesReportRestartRequired(t *testing.T) {
 	server := newConfigTestServer(t)
 	for _, tc := range []struct{ path, body string }{
 		{"/api/config/filters", `{"enabled":true}`},
-		{"/api/config/alert", `{"enabled":true}`},
 		{"/api/config/health", `{"enabled":true}`},
 	} {
 		request := httptest.NewRequest(http.MethodPut, tc.path, strings.NewReader(tc.body))

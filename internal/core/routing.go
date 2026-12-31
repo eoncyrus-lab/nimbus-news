@@ -60,6 +60,29 @@ func (e *NewsEngine) routeTypedMessages(ctx context.Context, sourceName string, 
 		}
 
 		if decision.lane == digest.RouteDirect {
+			if peeker, ok := routedStore.(digest.RouteQuotaPeeker); ok {
+				if peek, err := peeker.PeekRoute(ctx, routeRequest(sourceName, msg, decision, digest.RouteDirect)); err == nil {
+					if peek.Existing {
+						msg.SetMetadata("routing_lane", string(peek.Lane))
+						if peek.Lane != digest.RouteDirect || peek.Completed {
+							continue
+						}
+					} else if !peek.Admitted {
+						if digestBandEligible(info.routing.Digest, decision.eval) || bypassDigestFallback(info.routing) {
+							decision.lane = digest.RouteDigest
+							decision.band = info.routing.Digest
+							decision.critical = false
+							msg.SetMetadata("routing_lane", string(decision.lane))
+							if !e.enqueueTypedDigest(ctx, routedStore, sourceName, decision, msg) {
+								return false
+							}
+						} else {
+							msg.SetMetadata("routing_lane", string(digest.RouteSilent))
+						}
+						continue
+					}
+				}
+			}
 			passed, prepared := e.prepareTypedDirect(ctx, sourceName, info, msg)
 			if !prepared {
 				continue
@@ -291,6 +314,20 @@ func (e *NewsEngine) deliverDirectClaim(ctx context.Context, routedStore digest.
 func (e *NewsEngine) enqueueTypedDigest(ctx context.Context, routedStore digest.RoutedStore, sourceName string, decision typedRouteDecision, msg *model.Message) bool {
 	if e.filters != nil && e.filters.ShouldFilter(sourceName, filter.DigestSinkName, msg) {
 		return true
+	}
+	if peeker, ok := routedStore.(digest.RouteQuotaPeeker); ok {
+		if peek, err := peeker.PeekRoute(ctx, routeRequest(sourceName, msg, decision, digest.RouteDigest)); err == nil {
+			if peek.Existing {
+				msg.SetMetadata("routing_lane", string(peek.Lane))
+				return true
+			}
+			if !peek.Admitted {
+				msg.SetMetadata("routing_lane", string(digest.RouteSilent))
+				slog.Info("digest quota exhausted (skipped llm)", "source", sourceName, "lane", string(digest.RouteDigest),
+					"title", truncateTitle(msg.Title, 60), "used", peek.Used, "limit", peek.Limit)
+				return true
+			}
+		}
 	}
 	if e.enhancer != nil {
 		e.enhancer.EnhanceBatch(ctx, []*model.Message{msg}, 1)

@@ -77,6 +77,8 @@ func DefaultRules() Rules {
 			"forexlive-breaking":  "wire",
 			"fed-speeches":        "official",
 			"fed-press":           "official",
+			"ecb-press":           "official",
+			"boj-policy":          "official",
 		},
 		CriticalKeywords: []string{
 			"fomc", "紧急降息", "紧急加息", "紧急会议", "战争升级", "全面战争", "宣战",

@@ -9,7 +9,7 @@
 
 输出中文摘要到 stdout,供 news 平台 script 源推送。
 用法: python3 fedwatch.py [--json-only]
-环境: DATAGW_URL (默认 http://127.0.0.1:8821; EFFR 经 Go 数据网关取)
+环境: FRED_API_KEY (EFFR 直连 FRED API)
 """
 import argparse
 import datetime
@@ -26,7 +26,7 @@ MONTH_CODE = {1: "F", 2: "G", 3: "H", 4: "J", 5: "K", 6: "M",
 # ZQ 曲线磁盘缓存：Yahoo 偶发限流时复用上一份曲线(利率路径隔日几乎不变),
 # 避免脚本静默无输出。每次成功拉取后回写。
 CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          ".fedwatch_zq_cache.json")
+                          "..", "data", "cache", "fedwatch_zq_cache.json")
 
 
 def _load_cache() -> tuple[dict, str | None]:
@@ -42,6 +42,7 @@ def _load_cache() -> tuple[dict, str | None]:
 
 def _save_cache(curve: dict) -> None:
     try:
+        os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
         raw = {"date": datetime.date.today().isoformat(),
                "curve": {f"{y}-{m}": v for (y, m), v in curve.items()}}
         with open(CACHE_FILE, "w") as f:
@@ -61,66 +62,53 @@ FOMC = [
 
 
 def effr_now() -> float | None:
-    """Latest EFFR via the Go data gateway (datagw /macro), the single FRED
-    fetch owner — replaces the direct keyed api.stlouisfed.org call."""
-    base = os.environ.get("DATAGW_URL", "http://127.0.0.1:8821")
-    url = f"{base}/macro?series=EFFR&limit=1"
+    """Latest EFFR directly via FRED API (FRED_API_KEY), skipping holiday '.' rows."""
+    key = os.environ.get("FRED_API_KEY", "")
+    if not key:
+        return None
     try:
-        with urllib.request.urlopen(url, timeout=15) as r:
-            obs = json.load(r)["data"]["observations"]
-            if obs and obs[-1]["value"] is not None:
-                return float(obs[-1]["value"])
+        import urllib.parse
+        q = urllib.parse.urlencode({"series_id": "EFFR", "api_key": key, "file_type": "json", "limit": 5, "sort_order": "desc"})
+        with urllib.request.urlopen("https://api.stlouisfed.org/fred/series/observations?" + q, timeout=15) as r:
+            obs = json.load(r).get("observations", [])
+        for row in obs:
+            val = row.get("value")
+            if val not in (None, "."):
+                return float(val)
     except Exception:  # noqa: BLE001
-        # VPS fallback: use the existing FRED credential when the local gateway is unavailable.
-        key = os.environ.get("FRED_API_KEY", "")
-        if not key:
-            return None
-        try:
-            import urllib.parse
-            q = urllib.parse.urlencode({"series_id": "EFFR", "api_key": key, "file_type": "json", "limit": 1, "sort_order": "desc"})
-            with urllib.request.urlopen("https://api.stlouisfed.org/fred/series/observations?" + q, timeout=15) as r:
-                obs = json.load(r).get("observations", [])
-            if obs and obs[0].get("value") not in (None, "."):
-                return float(obs[0]["value"])
-        except Exception:  # noqa: BLE001
-            return None
+        return None
     return None
 
 
 def zq_curve(months: list[tuple[int, int]]) -> tuple[dict, str | None]:
-    """一次性批量取所有需要的 ZQ 合约,返回 ({(year,month): implied_rate}, stale_date)。
-    批量 yf.download 比逐只 history 请求数更少、更不易触发 Yahoo 限流。
-    成功 → 回写缓存,stale_date=None;全部重试失败 → 回退缓存,stale_date=缓存日期。"""
+    """用 yfinance 逐只拉取 ZQ 合约（period='1mo' 避开节假日/5d 无成交误判 delisted，
+    curl_cffi 会话避开裸 urllib 触发的 Yahoo 429）。
+    成功 → 回写缓存,stale_date=None;全部失败 → 回退缓存,stale_date=缓存日期。"""
     import contextlib
     import io
     import logging
-    import time
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
     import yfinance as yf
+
     sym_map = {f"ZQ{MONTH_CODE[m]}{str(y)[2:]}.CBT": (y, m) for y, m in months}
-    syms = list(sym_map)
     out: dict = {}
-    for i in range(3):  # 偶发限流,整体重试
+    for sym, ym in sym_map.items():
         try:
-            # yfinance 会向 stdout 打印进度/警告 → 重定向,避免污染推送内容
             with contextlib.redirect_stdout(io.StringIO()), \
                  contextlib.redirect_stderr(io.StringIO()):
-                df = yf.download(syms, period="5d", progress=False,
-                                 threads=False, auto_adjust=True)
-            close = df["Close"] if "Close" in df else df
-            for s, ym in sym_map.items():
-                try:
-                    series = close[s].dropna() if s in close else None
-                    if series is not None and len(series):
-                        out[ym] = 100 - float(series.iloc[-1])
-                except Exception:  # noqa: BLE001
-                    pass
-            if out:
-                _save_cache(out)
-                return out, None
+                hist = yf.Ticker(sym).history(period="1mo", auto_adjust=False)
+            if hist is not None and "Close" in hist:
+                series = hist["Close"].dropna()
+                if len(series) > 0:
+                    price = float(series.iloc[-1])
+                    if 0 < price < 105:
+                        out[ym] = 100.0 - price
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(2.0 * (i + 1))
+
+    if out:
+        _save_cache(out)
+        return out, None
     # 拉取失败 → 回退缓存,避免静默无输出
     cached, cdate = _load_cache()
     return cached, cdate
@@ -147,7 +135,7 @@ def main() -> int:
 
     base = effr_now()
     if base is None:
-        print("WARNING: EFFR unavailable (datagw /macro down?)", file=sys.stderr)
+        print("WARNING: EFFR unavailable (FRED_API_KEY missing or FRED API unavailable)", file=sys.stderr)
         return 0
 
     today = datetime.date.today().isoformat()

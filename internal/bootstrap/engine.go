@@ -6,8 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Ricaardo/nimbus-os/datasources/market"
-	"github.com/Ricaardo/nimbus-os/news/internal/alert"
 	"github.com/Ricaardo/nimbus-os/news/internal/channel"
 	"github.com/Ricaardo/nimbus-os/news/internal/config"
 	"github.com/Ricaardo/nimbus-os/news/internal/core"
@@ -141,26 +139,6 @@ func buildEventEngine(cfg *config.PlatformConfig, st store.Store) (*event.Engine
 	}
 	slog.Info("event model initialized", "mode", cfg.Events.Mode, "storage", storage)
 	return engine, nil
-}
-
-// InitAlert initializes the alert engine.
-func InitAlert(cfg *config.PlatformConfig, db *bolt.DB, marketService *market.CachedService) (*alert.Engine, error) {
-	var alertEngine *alert.Engine
-	if cfg.Alert.Enabled {
-		alertStore, err := alert.NewStore(db)
-		if err != nil {
-			return nil, fmt.Errorf("init alert store: %w", err)
-		}
-		alertEngine = alert.NewEngine(alertStore, alert.EngineConfig{
-			CheckInterval:    cfg.GetAlertCheckInterval(),
-			MaxAlertsPerUser: cfg.Alert.MaxAlertsPerUser,
-			DefaultCooldown:  cfg.GetAlertDefaultCooldown(),
-			Enabled:          true,
-		})
-		alertEngine.SetMarketProvider(marketService)
-		slog.Info("alert engine initialized")
-	}
-	return alertEngine, nil
 }
 
 func buildSourceConfigs(cfg *config.PlatformConfig) []core.SourceConfig {

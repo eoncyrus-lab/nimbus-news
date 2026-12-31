@@ -168,3 +168,26 @@ func TestRSSSeenIDDedupAcrossFetches(t *testing.T) {
 		t.Fatalf("second fetch expected 0 duplicate messages, got %d", len(msgs))
 	}
 }
+
+func TestParseRSSTimeInLocation(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseRSSTimeInLocation("2026-12-31 09:30:01", shanghai)
+	if err != nil {
+		t.Fatalf("parseRSSTimeInLocation error = %v", err)
+	}
+	want := time.Date(2026, 12, 31, 9, 30, 1, 0, shanghai)
+	if !got.Equal(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	// 带时区偏移的格式应保留原时区，不受 defaultLoc 覆盖。
+	zoned, err := parseRSSTimeInLocation("Thu, 31 Dec 2026 01:30:01 GMT", shanghai)
+	if err != nil {
+		t.Fatalf("zoned parse error = %v", err)
+	}
+	if !zoned.Equal(want) {
+		t.Fatalf("zoned got %v, want %v", zoned, want)
+	}
+}

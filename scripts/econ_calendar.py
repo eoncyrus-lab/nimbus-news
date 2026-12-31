@@ -12,7 +12,7 @@ ScriptSource 契约:
 - 空结果静默退出 (exit 0),无输出即无推送
 - 失败 stderr + exit 1(HealthMonitor 兜底计 unhealthy)
 
-用法: python3 scripts/econ_calendar.py [--days N] [--importance HIGH|MEDIUM|ALL] [--json]
+用法: python3 scripts/econ_calendar.py [--today] [--days N] [--importance HIGH|MEDIUM|ALL] [--json]
 """
 
 import argparse
@@ -59,7 +59,9 @@ def _parse_start(raw: str) -> datetime:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="明日经济事件日历(ecocal)")
+    parser = argparse.ArgumentParser(description="经济事件日历(ecocal)")
+    parser.add_argument("--today", action="store_true",
+                        help="从北京时间今天起算（默认从明天起算）")
     parser.add_argument("--days", type=int, default=1, help="预告未来 N 天 (默认 1)")
     parser.add_argument("--importance", default="HIGH",
                         choices=["LOW", "MEDIUM", "HIGH", "ALL"],
@@ -71,9 +73,9 @@ def main():
         sys.exit(1)
     min_level = _IMPORTANCE_LEVEL.get(args.importance, 1)
 
-    # 北京「明日」起 N 天;ecocal 按 UTC 日期索引,事件按北京日期过滤
+    # 默认从北京「明日」起 N 天；传入 --today 时从北京「今日」起 N 天
     today = date.today()
-    start_bj = today + timedelta(days=1)
+    start_bj = today if args.today else today + timedelta(days=1)
     end_bj = start_bj + timedelta(days=args.days - 1)
 
     # 1. 拉取。北京日期覆盖 UTC [前一日 16:00, 当日 16:00),故 fetch 起点提前
@@ -137,7 +139,8 @@ def main():
     date_label = (f"{start_bj.month:02d}-{start_bj.day:02d}"
                   if not multi_day else
                   f"{start_bj.month:02d}-{start_bj.day:02d}~{end_bj.month:02d}-{end_bj.day:02d}")
-    lines = [f"🌏 经济事件 {date_label}", ""]
+    prefix = "今日" if (args.today and not multi_day) else ("明日" if not multi_day else "")
+    lines = [f"🌏 {prefix}经济事件 {date_label}", ""]
 
     # 按货币顺序分段,未知货币追加末尾
     seen = set()

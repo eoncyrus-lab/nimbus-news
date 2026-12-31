@@ -23,7 +23,7 @@ docs/                      # 部署与维护文档
 
 ## 配置约定
 
-- `config.platform.yaml.example`: 当前 13 源/2 渠道拓扑的无密钥模板
+- `config.platform.yaml.example`: 当前 16 源/2 渠道拓扑的无密钥模板
 - `config.platform.yaml`: 本机运行配置（含 `${VAR}` 引用），已加入 `.gitignore`（`make init` 从模板生成）
 - `config.dump.yaml`: source-dump 用配置，`make dump-config` 从模板生成，已加入 `.gitignore`
 - `.env.example`: 可提交的环境变量模板

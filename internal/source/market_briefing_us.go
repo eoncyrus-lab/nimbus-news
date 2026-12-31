@@ -49,15 +49,19 @@ func (s *MarketBriefingSource) fetchUSPreview(parent context.Context) ([]*model.
 	preLines := s.fetchExtendedLines(ctx, []string{"SPY", "QQQ", "KWEB", "FXI"}, "盘前")
 	rateLines := fetchRatesBlock(ctx)
 	chinaNight := chinaNightLines(ctx, "")
+	var earningsLines []string
+	if s.includeEarnings {
+		earningsLines = fetchEarningsBlock(ctx, time.Now().In(newYorkLocation()).Format("2006-01-02"), s.earningsMinCap, "all")
+	}
 
 	// 3. AI 叙事
-	narrative := s.usPreviewNarrative(ctx, quoteLines, fedwatchRaw, vixTermRaw)
+	narrative := s.usPreviewNarrative(ctx, quoteLines, fedwatchRaw, vixTermRaw, earningsLines)
 	if len(quoteLines) == 0 && strings.TrimSpace(fedwatchRaw) == "" &&
 		strings.TrimSpace(vixTermRaw) == "" && strings.TrimSpace(narrative) == "" {
 		return nil, nil
 	}
 
-	content := s.renderUSPreview(preLines, quoteLines, rateLines, chinaNight, fedwatchRaw, vixTermRaw, narrative)
+	content := s.renderUSPreview(preLines, quoteLines, rateLines, chinaNight, earningsLines, fedwatchRaw, vixTermRaw, narrative)
 	now := time.Now()
 	id := fmt.Sprintf("us_preview_%s", now.Format("20060102"))
 	msg := &model.Message{
@@ -80,6 +84,7 @@ func (s *MarketBriefingSource) renderUSPreview(
 	quotes []string,
 	rateLines []string,
 	chinaNight []string,
+	earningsLines []string,
 	fedwatchRaw string,
 	vixTermRaw string,
 	narrative string,
@@ -133,6 +138,14 @@ func (s *MarketBriefingSource) renderUSPreview(
 		b.WriteString(vt + "\n\n")
 	}
 
+	if len(earningsLines) > 0 {
+		b.WriteString("── 今日大市值财报（盘前/盘后）──\n")
+		for _, line := range earningsLines {
+			b.WriteString(line + "\n")
+		}
+		b.WriteString("\n")
+	}
+
 	if narrative != "" {
 		b.WriteString(FormatLLMSection("🤖 AI 前瞻研判", narrative))
 	}
@@ -168,7 +181,7 @@ func (s *MarketBriefingSource) fetchUSClose(parent context.Context) ([]*model.Me
 	chinaLines = append(chinaLines, chinaNightLines(ctx, "收盘")...)
 	var earningsLines []string
 	if s.includeEarnings {
-		earningsLines = fetchEarningsBlock(ctx, time.Now().In(newYorkLocation()).Format("2006-01-02"), s.earningsMinCap)
+		earningsLines = fetchEarningsBlock(ctx, time.Now().In(newYorkLocation()).Format("2006-01-02"), s.earningsMinCap, "after_hours")
 	}
 	afterLines := s.fetchExtendedLines(ctx, []string{"SPY", "QQQ", "KWEB", "FXI"}, "盘后")
 	mappingLines := s.ashareMappingLines(ctx)
@@ -532,21 +545,25 @@ func (s *MarketBriefingSource) breadthLines(ctx context.Context, sectors map[str
 	return lines
 }
 
-// ── 今日盘后财报（Nasdaq 日历，非官方接口，失败静默降级）──
+// ── 今日大市值财报（Nasdaq 日历，非官方接口，失败静默降级）──
+
+type nasdaqEarningsRow struct {
+	Time        string `json:"time"`
+	Symbol      string `json:"symbol"`
+	Name        string `json:"name"`
+	MarketCap   string `json:"marketCap"`
+	EPSForecast string `json:"epsForecast"`
+}
 
 type nasdaqEarningsPayload struct {
 	Data struct {
-		Rows []struct {
-			Time        string `json:"time"`
-			Symbol      string `json:"symbol"`
-			Name        string `json:"name"`
-			MarketCap   string `json:"marketCap"`
-			EPSForecast string `json:"epsForecast"`
-		} `json:"rows"`
+		Rows []nasdaqEarningsRow `json:"rows"`
 	} `json:"data"`
 }
 
-func fetchEarningsBlock(ctx context.Context, date string, minCap float64) []string {
+// fetchEarningsBlock 拉取指定美东日期的大市值财报。
+// session 可选："pre_market"（仅盘前）、"after_hours"（仅盘后）、"all"（盘前优先 + 盘后）。
+func fetchEarningsBlock(ctx context.Context, date string, minCap float64, session string) []string {
 	endpoint := fmt.Sprintf("https://api.nasdaq.com/api/calendar/earnings?date=%s", date)
 	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
@@ -567,9 +584,31 @@ func fetchEarningsBlock(ctx context.Context, date string, minCap float64) []stri
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil
 	}
-	var out []string
-	for _, row := range payload.Data.Rows {
-		if row.Time != "time-after-hours" {
+	return formatNasdaqEarningsRows(payload.Data.Rows, minCap, session)
+}
+
+func formatNasdaqEarningsRows(rows []nasdaqEarningsRow, minCap float64, session string) []string {
+	type entry struct {
+		order int
+		cap   float64
+		line  string
+	}
+	var entries []entry
+	for _, row := range rows {
+		var label string
+		var order int
+		switch row.Time {
+		case "time-pre-market":
+			if session != "pre_market" && session != "all" {
+				continue
+			}
+			label, order = "盘前", 0
+		case "time-after-hours":
+			if session != "after_hours" && session != "all" {
+				continue
+			}
+			label, order = "盘后", 1
+		default:
 			continue
 		}
 		cap := parseMoney(row.MarketCap)
@@ -580,10 +619,28 @@ func fetchEarningsBlock(ctx context.Context, date string, minCap float64) []stri
 		if eps == "" || eps == "N/A" {
 			eps = "暂无"
 		}
-		out = append(out, fmt.Sprintf("盘后 %s（市值 %.0f 亿美元，预期每股收益 %s 美元）", row.Symbol, cap/1e8, formatEPS(eps)))
-		if len(out) >= 6 {
-			break
+		entries = append(entries, entry{
+			order: order,
+			cap:   cap,
+			line:  fmt.Sprintf("%s %s（市值 %.0f 亿美元，预期每股收益 %s 美元）", label, row.Symbol, cap/1e8, formatEPS(eps)),
+		})
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].order != entries[j].order {
+			return entries[i].order < entries[j].order
 		}
+		return entries[i].cap > entries[j].cap
+	})
+	limit := 6
+	if session == "all" {
+		limit = 8
+	}
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.line
 	}
 	return out
 }
@@ -704,6 +761,7 @@ func (s *MarketBriefingSource) usPreviewNarrative(
 	quotes []string,
 	fedwatchRaw string,
 	vixTermRaw string,
+	earningsLines []string,
 ) string {
 	if s.llmProvider == nil {
 		return ""
@@ -718,6 +776,10 @@ func (s *MarketBriefingSource) usPreviewNarrative(
 	}
 	if vixTermRaw != "" {
 		lines = append(lines, fmt.Sprintf("【VIX期限结构】%s", truncateStr(vixTermRaw, 600)))
+	}
+	if len(earningsLines) > 0 {
+		lines = append(lines, "【今日大市值财报】")
+		lines = append(lines, earningsLines...)
 	}
 
 	prompt := fmt.Sprintf(`你是资深美股盘前分析师，请基于以下数据做 250 字以内美盘前瞻研判:

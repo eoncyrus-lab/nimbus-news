@@ -45,3 +45,27 @@ var hq_str_rt_hkHSAHP="HSAHP,HSAHP,128.7200,129.5800,130.4700,128.5500,130.3700,
 		t.Fatalf("HSAHP price = %v", got)
 	}
 }
+
+func TestFormatNasdaqEarningsRows(t *testing.T) {
+	rows := []nasdaqEarningsRow{
+		{Time: "time-after-hours", Symbol: "MSFT", MarketCap: "$3,100,000,000,000", EPSForecast: "$3.20"},
+		{Time: "time-pre-market", Symbol: "UNH", MarketCap: "$450,000,000,000", EPSForecast: "$6.80"},
+		{Time: "time-pre-market", Symbol: "JPM", MarketCap: "$650,000,000,000", EPSForecast: "$4.10"},
+		{Time: "time-pre-market", Symbol: "SMALL", MarketCap: "$5,000,000,000", EPSForecast: "$0.50"},
+		{Time: "time-not-supplied", Symbol: "UNK", MarketCap: "$90,000,000,000", EPSForecast: "N/A"},
+	}
+
+	all := formatNasdaqEarningsRows(rows, 20e9, "all")
+	if len(all) != 3 {
+		t.Fatalf("all len = %d, want 3: %v", len(all), all)
+	}
+	// 盘前优先，同段按市值降序：JPM -> UNH -> MSFT
+	if !strings.HasPrefix(all[0], "盘前 JPM") || !strings.HasPrefix(all[1], "盘前 UNH") || !strings.HasPrefix(all[2], "盘后 MSFT") {
+		t.Fatalf("unexpected all order: %v", all)
+	}
+
+	amc := formatNasdaqEarningsRows(rows, 20e9, "after_hours")
+	if len(amc) != 1 || !strings.HasPrefix(amc[0], "盘后 MSFT") {
+		t.Fatalf("unexpected after_hours rows: %v", amc)
+	}
+}

@@ -24,7 +24,8 @@ func DefaultRules() Rules {
 	return Rules{
 		Classes: []ClassRule{
 			{Class: ClassCentralBank, Base: 90, Keywords: []string{
-				"美联储", "央行", "利率决议", "加息", "降息", "降准", "qe", "qt", "流动性",
+				"美联储", "央行", "人民银行", "利率决议", "加息", "降息", "降准", "lpr", "mlf", "逆回购",
+				"政治局", "国常会", "特别国债", "财政部", "证监会", "货币政策", "qe", "qt", "流动性",
 				"fed", "fomc", "ecb", "boj", "pboc", "boe", "rate decision", "rate cut", "rate hike",
 				"quantitative easing", "balance sheet",
 			}, Critical: []string{
@@ -32,7 +33,8 @@ func DefaultRules() Rules {
 				"intermeeting", "surprise cut", "surprise hike",
 			}},
 			{Class: ClassDataSurprise, Base: 75, Keywords: []string{
-				"cpi", "ppi", "pce", "非农", "nonfarm", "nfp", "gdp", "pmi", "通胀", "通缩",
+				"cpi", "ppi", "pce", "非农", "nonfarm", "nfp", "gdp", "pmi", "采购经理指数", "社融", "m2",
+				"居民消费价格", "工业生产者", "工业增加值", "社会消费品零售", "通胀", "通缩",
 				"经济数据", "就业数据", "零售销售", "consumer price", "producer price", "payroll",
 				"unemployment", "jobless claims", "retail sales",
 			}, Critical: []string{
@@ -71,14 +73,17 @@ func DefaultRules() Rules {
 			}},
 		},
 		SourceTiers: map[string]string{
-			"bwe-tradfi":          "wire",
-			"bloomberg-markets":   "wire",
-			"bloomberg-economics": "wire",
-			"forexlive-breaking":  "wire",
-			"fed-speeches":        "official",
-			"fed-press":           "official",
-			"ecb-press":           "official",
-			"boj-policy":          "official",
+			"bwe-tradfi":           "wire",
+			"bloomberg-markets":    "wire",
+			"bloomberg-economics":  "wire",
+			"bloomberg-technology": "wire",
+			"forexlive-breaking":   "wire",
+			"fed-speeches":         "official",
+			"fed-press":            "official",
+			"ecb-press":            "official",
+			"boj-policy":           "official",
+			"cn-nbs":               "official",
+			"cn-policy":            "official",
 		},
 		CriticalKeywords: []string{
 			"fomc", "紧急降息", "紧急加息", "紧急会议", "战争升级", "全面战争", "宣战",

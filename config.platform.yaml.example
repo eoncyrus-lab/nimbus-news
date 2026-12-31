@@ -184,6 +184,89 @@ sources:
         - "Governor"
       tags: ["央行", "货币政策", "BOJ"]
 
+  # 国家统计局（NBS）官方最新发布 —— 仅放行核心宏观数据（PMI/CPI/PPI/GDP/工增/社零/固投/失业率）
+  - name: "cn-nbs"
+    type: "rss"
+    url: "https://www.stats.gov.cn/sj/zxfb/rss.xml"
+    interval: 600
+    sinks: ["wechat-main", "discord-webhook"]
+    routing:
+      critical: true
+      critical_max_per_day: 3
+      ai_policy: bypass
+      on_ai_failure: silent
+      direct: {max_per_day: 0, priority: 95}
+      digest: {max_per_day: 3, priority: 65, briefing_target: news_aggregate}
+      default: digest
+    options:
+      max_age_hours: 12
+      timezone: "Asia/Shanghai"
+      fetch_linked_body: false
+      require_keywords:
+        - "采购经理指数"
+        - "PMI"
+        - "居民消费价格"
+        - "CPI"
+        - "工业生产者"
+        - "PPI"
+        - "国内生产总值"
+        - "GDP"
+        - "国民经济运行"
+        - "规模以上工业"
+        - "社会消费品零售"
+        - "固定资产投资"
+        - "房地产开发"
+        - "城镇调查失业率"
+        - "工业企业利润"
+      tags: ["中国宏观", "官方数据", "统计局"]
+
+  # 中国政策/央行要闻（中新网财经官方 RSS + 严格政策白名单，零泛财经噪音）
+  - name: "cn-policy"
+    type: "rss"
+    url: "https://www.chinanews.com.cn/rss/finance.xml"
+    interval: 300
+    sinks: ["wechat-main", "discord-webhook"]
+    routing:
+      critical: true
+      critical_max_per_day: 2
+      ai_policy: bypass
+      on_ai_failure: silent
+      direct: {max_per_day: 0, priority: 90}
+      digest: {max_per_day: 3, priority: 60, briefing_target: news_aggregate}
+      default: digest
+    options:
+      max_age_hours: 6
+      fetch_linked_body: false
+      require_keywords:
+        - "人民银行"
+        - "央行"
+        - "降准"
+        - "降息"
+        - "LPR"
+        - "MLF"
+        - "政治局"
+        - "国常会"
+        - "国务院常务会议"
+        - "财政部"
+        - "特别国债"
+        - "证监会"
+        - "金融监管总局"
+        - "发改委"
+        - "社会融资规模"
+        - "M2"
+        - "外汇储备"
+        - "印花税"
+        - "平准"
+        - "货币政策"
+      exclude_keywords:
+        - "午评"
+        - "收评"
+        - "早评"
+        - "分享会"
+        - "自强之星"
+        - "公益"
+      tags: ["中国政策", "央行", "宏观"]
+
   # Bloomberg 官方 RSS；仅进入美盘前瞻 digest，不抓取文章正文。
   - name: "bloomberg-markets"
     type: "rss"
@@ -254,6 +337,34 @@ sources:
         - "davos"
       tags: ["宏观", "经济", "Bloomberg"]
 
+  - name: "bloomberg-technology"
+    type: "rss"
+    url: "https://www.bloomberg.com/feeds/technology/news.rss"
+    interval: 300
+    sinks: ["wechat-main", "discord-webhook"]
+    routing:
+      # AI 只做翻译，不参与路由：全部进聚合，聚焦 AI/芯片/科技巨头。
+      ai_policy: bypass
+      on_ai_failure: silent
+      digest: {max_per_day: 5, priority: 50, briefing_target: news_aggregate}
+      default: digest
+    options:
+      max_age_hours: 4
+      fetch_linked_body: false
+      exclude_link_patterns:
+        - "/videos/"
+        - "/live/"
+        - "/newsletters/"
+        - "/podcasts/"
+      exclude_keywords:
+        - "podcast"
+        - "review:"
+        - "game "
+        - "gaming"
+        - "dating app"
+        - "influencer"
+      tags: ["科技", "AI", "Bloomberg"]
+
   # ForexLive（investingLive 前身）突发快讯 —— 投行级宏观快讯：经济数据 vs 预期、地缘事件
   - name: "forexlive-breaking"
     type: "rss"
@@ -312,7 +423,7 @@ sources:
         - label: "今日数据"
           type: "script"
           options:
-            command: "python3 scripts/econ_calendar.py --days 1"
+            command: "python3 scripts/econ_calendar.py --today --days 1"
             timeout: 120
             push_output: true
         - label: "事件"
@@ -381,6 +492,8 @@ sources:
           options:
             briefing_type: "us_preview"
             include_fedwatch: false  # FedWatch 由「美国宏观」成员统一给出
+            include_earnings: true   # 盘前+盘后大市值财报（≥200亿美元）
+            earnings_min_cap_100m: 200
             python_cmd: "python3"
             scripts_dir: "scripts"
         - label: "美国宏观"
@@ -556,7 +669,8 @@ filters:
       # 快讯源各推一遍；trump-rss / first-squawk 已移除。
       - ["bwe-tradfi", "forexlive-breaking",
          "fed-press", "ecb-press", "boj-policy",
-         "bloomberg-markets", "bloomberg-economics"]
+         "cn-nbs", "cn-policy",
+         "bloomberg-markets", "bloomberg-economics", "bloomberg-technology"]
     semantic:
       enabled: true
       threshold: 0.75
@@ -597,6 +711,7 @@ filters:
       - "fed-press"
       - "bloomberg-markets"
       - "bloomberg-economics"
+      - "bloomberg-technology"
       - "forexlive-breaking"
 # ── Source Health ─────────────────────────────────────────────────────────────
 

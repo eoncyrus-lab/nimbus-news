@@ -76,7 +76,8 @@ type RSSSource struct {
 	isGoogleNews        bool          // 是否是 Google News RSS
 	maxAge              time.Duration // 新闻最大时效（默认24小时）
 	maxResponseBytes    int64
-	tags                []string // per-source category tags injected into every message
+	defaultLoc          *time.Location // 无时区 pubDate（如 stats.gov.cn）的默认时区，nil 表示 UTC
+	tags                []string       // per-source category tags injected into every message
 	httpClient          *http.Client
 
 	// 条件请求(ETag/Last-Modified):上游未变化时 304 免下载。
@@ -169,6 +170,13 @@ func NewRSSSource(cfg Config) (Source, error) {
 	}
 	if n := optionInt(cfg.Options, "max_response_bytes"); n > 0 {
 		source.maxResponseBytes = int64(n)
+	}
+	if tz, _ := cfg.Options["timezone"].(string); strings.TrimSpace(tz) != "" {
+		if loc, err := time.LoadLocation(strings.TrimSpace(tz)); err == nil {
+			source.defaultLoc = loc
+		} else {
+			slog.Warn("invalid rss timezone option, fallback to UTC", "source", cfg.Name, "timezone", tz, "error", err)
+		}
 	}
 
 	return source, nil
@@ -504,7 +512,7 @@ func (r *RSSSource) Fetch() ([]*model.Message, error) {
 			break
 		}
 
-		pubTime, err := parseRSSTime(item.PubDate)
+		pubTime, err := parseRSSTimeInLocation(item.PubDate, r.defaultLoc)
 		hasPubTime := err == nil && !pubTime.IsZero()
 		if !hasPubTime {
 			// 解析失败时使用当前时间
@@ -1056,8 +1064,14 @@ func determineDisplaySource(url, author string) string {
 		return "Bloomberg 市场"
 	case strings.Contains(url, "bloomberg.com/feeds/economics"):
 		return "Bloomberg 经济"
+	case strings.Contains(url, "bloomberg.com/feeds/technology"):
+		return "Bloomberg 科技"
 	case strings.Contains(url, "bloomberg.com/feeds"):
 		return "Bloomberg"
+	case strings.Contains(url, "stats.gov.cn"):
+		return "国家统计局"
+	case strings.Contains(url, "chinanews.com.cn"):
+		return "中国政策/财经"
 	case strings.Contains(url, "investinglive.com"):
 		return "ForexLive"
 	case strings.Contains(url, "news.google.com"):
@@ -1133,10 +1147,18 @@ func htmlToPlainTextWithBreaks(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// parseRSSTime 解析多种常见的RSS时间格式
+// parseRSSTime 解析多种常见的RSS时间格式（无时区字段默认按 UTC）
 func parseRSSTime(dateStr string) (time.Time, error) {
-	// 常见的RSS时间格式
-	formats := []string{
+	return parseRSSTimeInLocation(dateStr, time.UTC)
+}
+
+// parseRSSTimeInLocation 解析 RSS 时间；带时区偏移的格式按原时区解析，
+// 无时区格式（如 stats.gov.cn 的 "2006-01-02 15:04:05"）按 loc 解析（nil 时回退 UTC）。
+func parseRSSTimeInLocation(dateStr string, loc *time.Location) (time.Time, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	zonedFormats := []string{
 		time.RFC1123Z,                    // "Mon, 02 Jan 2006 15:04:05 -0700"
 		time.RFC1123,                     // "Mon, 02 Jan 2006 15:04:05 MST"
 		time.RFC822Z,                     // "02 Jan 06 15:04 -0700"
@@ -1144,14 +1166,22 @@ func parseRSSTime(dateStr string) (time.Time, error) {
 		time.RFC3339,                     // "2006-01-02T15:04:05Z07:00"
 		"2006-01-02T15:04:05Z",           // ISO 8601 UTC
 		"2006-01-02T15:04:05-07:00",      // ISO 8601 with timezone
-		"2006-01-02 15:04:05",            // 常见日期时间格式
 		"Mon, 2 Jan 2006 15:04:05 -0700", // RFC1123Z 变体(单数日期)
 		"Mon, 2 Jan 2006 15:04:05 MST",   // RFC1123 变体(单数日期)
 	}
+	naiveFormats := []string{
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+	}
 
 	dateStr = strings.TrimSpace(dateStr)
-	for _, format := range formats {
+	for _, format := range zonedFormats {
 		if t, err := time.Parse(format, dateStr); err == nil {
+			return t, nil
+		}
+	}
+	for _, format := range naiveFormats {
+		if t, err := time.ParseInLocation(format, dateStr, loc); err == nil {
 			return t, nil
 		}
 	}

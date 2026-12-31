@@ -223,8 +223,8 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 			}
 		}
 	}
-	if externalRouted != 8 {
-		t.Fatalf("typed external sources=%d, want 8 (RSS)", externalRouted)
+	if externalRouted != 11 {
+		t.Fatalf("typed external sources=%d, want 11 (RSS)", externalRouted)
 	}
 
 	// 价值投资口径：即时直推有每日预算，溢出进 news_aggregate 摘要。
@@ -238,6 +238,9 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 	assertSourcePolicy(t, sources, "bloomberg-economics", 300, nil, nil,
 		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest, nil,
 		&routeBandExpectation{maxPerDay: 8, priority: 50, briefingTarget: "news_aggregate"})
+	assertSourcePolicy(t, sources, "bloomberg-technology", 300, nil, nil,
+		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest, nil,
+		&routeBandExpectation{maxPerDay: 5, priority: 50, briefingTarget: "news_aggregate"})
 	assertSourcePolicy(t, sources, "forexlive-breaking", 120, nil, nil,
 		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDirect,
 		&routeBandExpectation{maxPerDay: 3, priority: 70},
@@ -256,6 +259,14 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
 		&routeBandExpectation{maxPerDay: 0, priority: 95},
 		&routeBandExpectation{maxPerDay: 2, priority: 60, briefingTarget: "news_aggregate"})
+	assertSourcePolicy(t, sources, "cn-nbs", 600, nil, nil,
+		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
+		&routeBandExpectation{maxPerDay: 0, priority: 95},
+		&routeBandExpectation{maxPerDay: 3, priority: 65, briefingTarget: "news_aggregate"})
+	assertSourcePolicy(t, sources, "cn-policy", 300, nil, nil,
+		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDigest,
+		&routeBandExpectation{maxPerDay: 0, priority: 90},
+		&routeBandExpectation{maxPerDay: 3, priority: 60, briefingTarget: "news_aggregate"})
 }
 
 type routeBandExpectation struct {

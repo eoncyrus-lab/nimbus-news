@@ -63,7 +63,7 @@ func DefaultRules() Rules {
 			}},
 			{Class: ClassAnalysis, Base: 35, Keywords: []string{
 				"分析", "观点", "展望", "策略", "研报", "解读", "点评",
-				"analysis", "outlook", "strategist", "research note", "commentary", "kobeissi",
+				"analysis", "outlook", "strategist", "research note", "commentary",
 			}},
 			{Class: ClassDomesticPolit, Base: 20, Keywords: []string{
 				"选举", "弹劾", "人事", "党派", "国会", "白宫", "内阁",
@@ -75,11 +75,8 @@ func DefaultRules() Rules {
 			"bloomberg-markets":   "wire",
 			"bloomberg-economics": "wire",
 			"forexlive-breaking":  "wire",
-			"wallstcn-hk":         "wire",
 			"fed-speeches":        "official",
 			"fed-press":           "official",
-			"kobeissi-letter":     "analysis",
-			"guanfu-score":        "analysis",
 		},
 		CriticalKeywords: []string{
 			"fomc", "紧急降息", "紧急加息", "紧急会议", "战争升级", "全面战争", "宣战",

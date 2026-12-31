@@ -398,8 +398,8 @@ func (r *RSSSource) Fetch() ([]*model.Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("RSS request creation failed: %w", err)
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "application/rss+xml,application/xml;q=0.9,text/html,application/xhtml+xml;q=0.8,*/*;q=0.7")
 
 	// 条件请求:带上上次响应的 ETag/Last-Modified,内容未变时上游返回 304 免下载。
 	r.condMu.Lock()
@@ -793,7 +793,7 @@ func (r *RSSSource) fetchLinkedArticleBody(rawURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -967,10 +967,8 @@ func determineDisplaySource(url, author string) string {
 		return fmt.Sprintf("Twitter - %s", author)
 	case strings.Contains(url, "WatcherGuru"):
 		return "WatcherGuru"
-	case strings.Contains(url, "BWEtradfi"):
-		return "BWE TradFi"
-	case strings.Contains(url, "TheKobeissiLetter"):
-		return "The Kobeissi Letter"
+	case strings.Contains(url, "EQNtradfi"):
+		return "EQN TradFi"
 	case strings.Contains(url, "bloomberg.com/feeds/markets"):
 		return "Bloomberg 市场"
 	case strings.Contains(url, "bloomberg.com/feeds/economics"):

@@ -10,7 +10,6 @@ import (
 	"github.com/Ricaardo/nimbus-os/news/internal/channel"
 	"github.com/Ricaardo/nimbus-os/news/internal/config"
 	"github.com/Ricaardo/nimbus-os/news/internal/llm"
-	"github.com/Ricaardo/nimbus-os/news/internal/source"
 	"github.com/Ricaardo/nimbus-os/news/internal/store"
 )
 
@@ -62,9 +61,6 @@ func InitLLM(cfg *config.PlatformConfig) (llm.Provider, *llm.NewsEnhancer) {
 	slog.Info("LLM initialized", "provider", cfg.LLM.Provider,
 		"model", cfg.LLM.ModelName(), "heavy", cfg.LLM.ReasonerModel(),
 		"thinking", cfg.LLM.ThinkingMode)
-
-	source.SetGuanfuLLM(provider)
-	slog.Info("Guanfu LLM configured")
 
 	return provider, enhancer
 }

@@ -29,7 +29,6 @@ import (
 	"github.com/Ricaardo/nimbus-os/news/internal/core"
 	"github.com/Ricaardo/nimbus-os/news/internal/llm"
 	"github.com/Ricaardo/nimbus-os/news/internal/model"
-	"github.com/Ricaardo/nimbus-os/news/internal/source"
 	"github.com/Ricaardo/nimbus-os/news/internal/store"
 )
 
@@ -92,7 +91,6 @@ func New(options Options) (*App, error) {
 	if rawLLM != nil {
 		hotSwap := llm.NewHotSwapProvider(rawLLM)
 		llmProvider = hotSwap
-		source.SetGuanfuLLM(hotSwap)
 	}
 	marketService := bootstrap.InitMarket(cfg, llmProvider, stores.Quote)
 	asyncHighScore := func(msg *model.Message) {

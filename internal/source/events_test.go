@@ -32,7 +32,7 @@ func TestEventsSourceRendersEdition(t *testing.T) {
 	eventsSrc := src.(*EventsSource)
 	eventsSrc.SetEventReader(stubEventReader{active: true, items: []event.EventItem{
 		{Lane: event.LaneInstant, Score: 92, Class: event.ClassCentralBank, Title: "Fed cuts rates", Source: "bwe-tradfi", Sources: []string{"bwe-tradfi", "forexlive-breaking"}},
-		{Lane: event.LaneDefer, Score: 55, Class: event.ClassDataSurprise, Title: "China CPI preview", Source: "wallstcn-hk", Sources: []string{"wallstcn-hk"}},
+		{Lane: event.LaneDefer, Score: 55, Class: event.ClassDataSurprise, Title: "China CPI preview", Source: "bloomberg-economics", Sources: []string{"bloomberg-economics"}},
 	}})
 
 	messages, err := eventsSrc.Fetch()
@@ -43,7 +43,7 @@ func TestEventsSourceRendersEdition(t *testing.T) {
 		t.Fatalf("messages = %d, want 1", len(messages))
 	}
 	content := messages[0].Content
-	for _, want := range []string{"── 事件版次 · 近12小时 ──", "⚡ [92] 央行 · Fed cuts rates（bwe-tradfi +1）", "· [55] 数据 · China CPI preview（wallstcn-hk）"} {
+	for _, want := range []string{"── 事件版次 · 近12小时 ──", "⚡ [92] 央行 · Fed cuts rates（bwe-tradfi +1）", "· [55] 数据 · China CPI preview（bloomberg-economics）"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("content missing %q:\n%s", want, content)
 		}

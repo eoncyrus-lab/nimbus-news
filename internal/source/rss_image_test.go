@@ -13,13 +13,13 @@ func TestParseTelegramPostLink(t *testing.T) {
 		postID  string
 		ok      bool
 	}{
-		{"https://t.me/thekobeissiletter/8506", "thekobeissiletter", "8506", true},
-		{"https://t.me/BWEtradfi/7700?single", "bwetradfi", "7700", true},
+		{"https://t.me/samplechannel/8506", "samplechannel", "8506", true},
+		{"https://t.me/EQNtradfi/7700?single", "eqntradfi", "7700", true},
 		{"https://telegram.me/WalterBloomberg/12345", "walterbloomberg", "12345", true},
-		{"https://t.me/s/TheKobeissiLetter", "", "", false},
+		{"https://t.me/s/samplechannel", "", "", false},
 		{"https://t.me/joinchat/abc", "", "", false},
 		{"https://example.com/channel/123", "", "", false},
-		{"https://t.me/thekobeissiletter/notanumber", "", "", false},
+		{"https://t.me/samplechannel/notanumber", "", "", false},
 	}
 	for _, test := range tests {
 		channel, postID, ok := parseTelegramPostLink(test.link)
@@ -31,26 +31,26 @@ func TestParseTelegramPostLink(t *testing.T) {
 
 func TestParseTelegramPreviewImages(t *testing.T) {
 	page := `
-<div class="tgme_widget_message" data-post="TheKobeissiLetter/8506">
-  <a class="tgme_widget_message_photo_wrap blured" href="https://t.me/thekobeissiletter/8506"
+<div class="tgme_widget_message" data-post="SampleChannel/8506">
+  <a class="tgme_widget_message_photo_wrap blured" href="https://t.me/samplechannel/8506"
      style="width:537px;background-image:url('https://cdn4.telesco.pe/file/abc')"></a>
 </div>
-<div class="tgme_widget_message" data-post="TheKobeissiLetter/8507">
+<div class="tgme_widget_message" data-post="SampleChannel/8507">
   <div class="tgme_widget_message_text">text only, og:image would be the channel avatar</div>
 </div>
-<div class="tgme_widget_message" data-post="TheKobeissiLetter/8508">
+<div class="tgme_widget_message" data-post="SampleChannel/8508">
   <div class="tgme_widget_message_video_player">
     <i class="tgme_widget_message_video_thumb" style="background-image:url(https://cdn4.telesco.pe/file/vid)"></i>
   </div>
 </div>`
 	images := parseTelegramPreviewImages(page)
-	if got := images["thekobeissiletter/8506"]; got != "https://cdn4.telesco.pe/file/abc" {
+	if got := images["samplechannel/8506"]; got != "https://cdn4.telesco.pe/file/abc" {
 		t.Fatalf("photo post image=%q", got)
 	}
-	if got := images["thekobeissiletter/8508"]; got != "https://cdn4.telesco.pe/file/vid" {
+	if got := images["samplechannel/8508"]; got != "https://cdn4.telesco.pe/file/vid" {
 		t.Fatalf("video post thumb=%q", got)
 	}
-	if _, ok := images["thekobeissiletter/8507"]; ok {
+	if _, ok := images["samplechannel/8507"]; ok {
 		t.Fatal("text-only post must not produce an image")
 	}
 }

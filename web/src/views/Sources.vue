@@ -193,7 +193,7 @@ const loadTypes = async () => {
     const res = await getSourceTypes()
     sourceTypes.value = res.data?.types || []
   } catch (e) {
-    sourceTypes.value = ['rss', 'finnhub', 'fred', 'generic-http', 'jinshi', 'polymarket', 'kalshi', 'guanfu']
+    sourceTypes.value = ['rss', 'finnhub', 'fred', 'generic-http', 'polymarket', 'kalshi']
   }
 }
 

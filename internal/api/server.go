@@ -1927,7 +1927,6 @@ func (s *Server) getReports(c *gin.Context) {
 	// 实际注册的报告源(2026-08-02:blockbeats-evening 并入 news-aggregate-*)
 	reportSources := map[string]bool{
 		"us-macro-report":        true,
-		"guanfu-score":           true,
 		"pre-market-briefing":    true,
 		"closing-briefing":       true,
 		"us-preview":             true,

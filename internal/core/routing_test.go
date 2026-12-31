@@ -338,7 +338,7 @@ func TestEventActiveDeferGoesToDigest(t *testing.T) {
 	attachSuccessfulTypedRouter(engine)
 	// 未分类基础分 40 + 分析源 0 + 首发 5 = 45：defer 带。
 	msg := &model.Message{Type: model.TypeNews, ID: "evt-defer", Title: "some market commentary", Content: "no matching class", Metadata: map[string]interface{}{}}
-	if !engine.routeTypedMessages(context.Background(), "kobeissi-letter", newsSourceInfo{routing: eventTestRouting(), channels: []string{"main"}}, []*model.Message{msg}) {
+	if !engine.routeTypedMessages(context.Background(), "analyst-feed", newsSourceInfo{routing: eventTestRouting(), channels: []string{"main"}}, []*model.Message{msg}) {
 		t.Fatal("route failed")
 	}
 	if store.directCalls != 0 || store.digestCalls != 1 {
@@ -358,7 +358,7 @@ func TestEventActiveArchiveSuppressesDelivery(t *testing.T) {
 	attachSuccessfulTypedRouter(engine)
 	// 国内政治基础分 20 + 分析源 0 + 首发 5 = 25：archive。
 	msg := &model.Message{Type: model.TypeNews, ID: "evt-archive", Title: "election campaign update", Content: "no market impact", Metadata: map[string]interface{}{}}
-	if !engine.routeTypedMessages(context.Background(), "kobeissi-letter", newsSourceInfo{routing: eventTestRouting(), channels: []string{"main"}}, []*model.Message{msg}) {
+	if !engine.routeTypedMessages(context.Background(), "analyst-feed", newsSourceInfo{routing: eventTestRouting(), channels: []string{"main"}}, []*model.Message{msg}) {
 		t.Fatal("route failed")
 	}
 	if store.directCalls != 0 || store.digestCalls != 0 {

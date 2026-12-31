@@ -119,8 +119,8 @@ func TestQuietHoursDeferAndCriticalBypass(t *testing.T) {
 	now := time.Date(2026, 11, 9, 23, 45, 0, 0, time.FixedZone("CST", 8*3600))
 	engine, _ := newTestEngine(t, ModeActive, now)
 
-	quiet, _ := engine.Observe(context.Background(), "kobeissi-letter",
-		newsMessage("1", "kobeissi-letter", "US CPI due tomorrow", "data release preview", "https://example.com/cpi", now))
+	quiet, _ := engine.Observe(context.Background(), "analyst-feed",
+		newsMessage("1", "analyst-feed", "US CPI due tomorrow", "data release preview", "https://example.com/cpi", now))
 	if quiet == nil || quiet.Decision.Lane != LaneDefer {
 		t.Fatalf("quiet hours lane = %+v, want defer", quiet)
 	}

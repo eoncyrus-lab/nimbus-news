@@ -55,16 +55,16 @@ func TestHealthMonitor_RecordEmptyDegradesHighFrequencySource(t *testing.T) {
 	monitor := NewHealthMonitor(HealthConfig{DegradedThreshold: 3, UnhealthyThreshold: 5, EmptyThreshold: 3})
 	notifier := &mockHealthNotifier{}
 	monitor.SetNotifier(notifier)
-	monitor.RegisterSourceWithInterval("jin10", 2*time.Minute)
+	monitor.RegisterSourceWithInterval("bwe-tradfi", 2*time.Minute)
 
-	monitor.RecordEmpty("jin10")
-	monitor.RecordEmpty("jin10")
-	if health := monitor.GetHealth("jin10"); health.Status != StatusHealthy || health.ConsecutiveEmpty != 2 {
+	monitor.RecordEmpty("bwe-tradfi")
+	monitor.RecordEmpty("bwe-tradfi")
+	if health := monitor.GetHealth("bwe-tradfi"); health.Status != StatusHealthy || health.ConsecutiveEmpty != 2 {
 		t.Fatalf("before threshold health=%+v", health)
 	}
 
-	monitor.RecordEmpty("jin10")
-	health := monitor.GetHealth("jin10")
+	monitor.RecordEmpty("bwe-tradfi")
+	health := monitor.GetHealth("bwe-tradfi")
 	if health.Status != StatusDegraded || health.ConsecutiveEmpty != 3 {
 		t.Fatalf("degraded health=%+v", health)
 	}
@@ -79,8 +79,8 @@ func TestHealthMonitor_RecordEmptyDegradesHighFrequencySource(t *testing.T) {
 		t.Fatalf("degraded notifications=%d", notifier.DegradedCalls())
 	}
 
-	monitor.RecordSuccess("jin10", time.Millisecond, 4)
-	health = monitor.GetHealth("jin10")
+	monitor.RecordSuccess("bwe-tradfi", time.Millisecond, 4)
+	health = monitor.GetHealth("bwe-tradfi")
 	if health.Status != StatusHealthy || health.ConsecutiveEmpty != 0 || health.LastError != "" {
 		t.Fatalf("recovered health=%+v", health)
 	}
@@ -105,12 +105,12 @@ func TestHealthMonitor_RecordEmptyIgnoresScheduledSlowAndPlainSources(t *testing
 
 func TestHealthMonitor_RecordFailureResetsEmptyStreak(t *testing.T) {
 	monitor := NewHealthMonitor(HealthConfig{DegradedThreshold: 3, UnhealthyThreshold: 5, EmptyThreshold: 3})
-	monitor.RegisterSourceWithInterval("jin10", 2*time.Minute)
-	monitor.RecordEmpty("jin10")
-	monitor.RecordEmpty("jin10")
+	monitor.RegisterSourceWithInterval("bwe-tradfi", 2*time.Minute)
+	monitor.RecordEmpty("bwe-tradfi")
+	monitor.RecordEmpty("bwe-tradfi")
 
-	monitor.RecordFailure("jin10", errors.New("network down"))
-	if health := monitor.GetHealth("jin10"); health.ConsecutiveEmpty != 0 || health.ConsecutiveFails != 1 {
+	monitor.RecordFailure("bwe-tradfi", errors.New("network down"))
+	if health := monitor.GetHealth("bwe-tradfi"); health.ConsecutiveEmpty != 0 || health.ConsecutiveFails != 1 {
 		t.Fatalf("health after failure=%+v", health)
 	}
 }

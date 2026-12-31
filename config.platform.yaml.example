@@ -47,7 +47,7 @@ sources:
   # 2026-07-18 修复：feed 无 <guid> 导致全部条目同 ID 被去重误杀，ID 改为 GUID→Link 回退。
   - name: "bwe-tradfi"
     type: "rss"
-    url: "https://ch2rss.fflow.net/BWEtradfi"
+    url: "https://ch2rss.fflow.net/EQNtradfi"
     interval: 120
     sinks: ["wechat-main", "discord-webhook"]
     routing:
@@ -82,26 +82,6 @@ sources:
       max_age_hours: 2
       send_images: true
       tags: ["机构", "对冲基金", "TradFi"]
-
-  # Kobeissi Letter —— 数据驱动宏观分析，与 bwe-tradfi 互补（bwe=突发标题, Kobeissi=量化背景）
-  # 恢复理由: 韩国杠杆爆仓、SA 杠杆分析、对冲基金 flow、ETF 去杠杆等独有深度内容
-  - name: "kobeissi-letter"
-    type: "rss"
-    url: "https://ch2rss.fflow.net/TheKobeissiLetter"
-    interval: 300  # 分析型，不需要高频
-    sinks: ["wechat-main", "discord-webhook"]
-    routing:
-      # 独立直推：图表（利率/资产负债表/ETF flow）本身就是信息。
-      # 直推限 8 条/日；配额用尽后回落聚合，避免冷启动一次推 20 条。
-      ai_policy: bypass
-      on_ai_failure: silent
-      direct: {max_per_day: 8, priority: 60}
-      digest: {max_per_day: 0, priority: 40, briefing_target: news_aggregate}
-      default: direct
-    options:
-      max_age_hours: 12
-      send_images: true
-      tags: ["宏观", "市场", "分析"]
 
   # Fed 官方新闻 —— 直连官方 RSS 已恢复可用（TLS 问题已消失，2026-07-18 verified）；
   # 此前切到 Google News 限定 federalreserve.gov 检索，实测混入研究论文/OIG 审计等噪音，故切回官方源。
@@ -227,109 +207,6 @@ sources:
       format: "bullets"
       bullet_min_runes: 400
       tags: ["外汇", "宏观", "快讯"]
-
-  # ── 中国 / AH ──
-
-  # 金十数据 7x24 快讯（公开 JSON API）：中文一手宏观/政策/商品快讯。
-  # 只保留 important=1 或命中宏观关键词的条目；个股公告类噪音在源内过滤。
-  - name: "jin10"
-    type: "jin10"
-    interval: 120
-    sinks: ["wechat-main", "discord-webhook"]
-    routing:
-      ai_policy: bypass
-      on_ai_failure: silent
-      # critical 只放“事件短语”，不再放“央行/CPI/制裁”这类主题词：
-      # 主题词出现即绕过每日配额，埃及央行、伊朗外交部表态也会被直推。
-      critical_keywords:
-        - "利率决议"
-        - "FOMC"
-        - "加息25个基点"
-        - "降息25个基点"
-        - "维持利率不变"
-        - "降准"
-        - "LPR"
-        - "存款准备金率"
-        - "熔断"
-        - "暂停交易"
-        - "债务违约"
-        - "银行破产"
-        - "封锁霍尔木兹"
-      # critical 也要有日上限，防止以后某个关键词再次打穿配额。
-      critical_max_per_day: 8
-      direct: {max_per_day: 3, priority: 70}
-      digest: {max_per_day: 6, priority: 60, briefing_target: news_aggregate}
-      default: direct
-    options:
-      max_age_hours: 2
-      limit: 40
-      min_important: 1
-      # 信噪比：实体+事件+数据发布+important 打分，低于阈值不进路由。
-      # 0 = 回退旧的关键词 accept（不推荐）。
-      score_threshold: 45
-      # 把 section-news 多条目合集拆开逐条打分。
-      split_roundups: true
-      # 相同正文在窗口内只发一次（金十同内容会换 ID 重发）。
-      dedupe_hours: 2
-      tags: ["中国", "宏观", "金十"]
-      # 个股公告（公告/减持/解禁/业绩预告…）不进实时推送，
-      # 在源内按天攒着，每天 08:30 汇总成一条（窗口 30 分钟内只发一次）。
-      noise_daily_summary: true
-      noise_summary_time: "08:30"
-      noise_summary_limit: 20
-
-  # 华尔街见闻 7x24 快讯（2026-11-09 新增，补中国宏观与 AH 中文覆盖缺口）
-  # 频道实测：hk-stock-channel 21 条/日，含中国 CPI/PPI、部委表态、港股监管，噪声低；
-  # a-stock-channel 178 条/日（盘中个股异动为主）、global-channel 275 条/日（全量），
-  # 两者只在需要时用 channels 配置追加，默认不接；接入高噪声频道时配 include_keywords
-  # （如 a-stock-channel + ["证监会","国务院","回购","分红"]）只放行政策/监管类条目。
-  # 重要度 score：1 常规 / 2 重要 / 3 头条；min_score 过滤掉常规条目。
-  - name: "wallstcn-hk"
-    type: "wallstcn"
-    interval: 180
-    sinks: ["wechat-main", "discord-webhook"]
-    routing:
-      # 直推预算 2/日；命中央行/数据/监管关键词不受配额限制。
-      ai_policy: bypass
-      on_ai_failure: silent
-      critical_keywords:
-        - "央行"
-        - "人民银行"
-        - "降准"
-        - "降息"
-        - "LPR"
-        - "MLF"
-        - "证监会"
-        - "国务院"
-        - "财政部"
-        - "发改委"
-        - "CPI"
-        - "PPI"
-        - "PMI"
-        - "GDP"
-        - "印花税"
-        - "港股通"
-        - "关税"
-      direct: {max_per_day: 2, priority: 70}
-      digest: {max_per_day: 6, priority: 60, briefing_target: news_aggregate}
-      default: direct
-    options:
-      channels: ["hk-stock-channel"]
-      limit: 30
-      min_score: 2
-      max_age_hours: 6
-      exclude_keywords:
-        - "提醒：日内请重点关注"
-        - "早间要闻汇总"
-        - "华尔街见闻早餐"
-      tags: ["中国", "港股", "宏观"]
-
-  # ── 定时快照 ──
-
-  - name: "guanfu-score"
-    type: "guanfu"
-    schedule: ["10:00"]
-    sinks: ["wechat-main", "discord-webhook"]
 
   # ── 时段简报（2026-11-09：8 个定时源合并为按市场时段的 4 条）──
   # 每条消息 = 该时段的行情 + 宏观 + 日历 + 事件 + 资讯摘要，成员由现有源类型组装。
@@ -599,10 +476,8 @@ filters:
       # energy-connects 已禁用(2026-07-31),不在去重组(2026-08-02 清理)
       # 2026-11-04：walter-bloomberg 加入跨源去重组，避免同一标题被 bwe-tradfi 与
       # 快讯源各推一遍；trump-rss / first-squawk 已移除。
-      # 2026-11-09：金十加入去重组，和 wallstcn 同覆盖中国宏观，避免同一数据/政策各推一遍。
-      - ["bwe-tradfi", "kobeissi-letter", "forexlive-breaking",
-         "fed-press", "bloomberg-markets", "bloomberg-economics",
-         "wallstcn-hk", "jin10"]
+      - ["bwe-tradfi", "forexlive-breaking",
+         "fed-press", "bloomberg-markets", "bloomberg-economics"]
     semantic:
       enabled: true
       threshold: 0.75
@@ -619,9 +494,6 @@ filters:
         sink: "discord-webhook"
         max_per_minute: 100
       - source: "us-macro-report"
-        sink: "*"
-        max_per_minute: 10
-      - source: "guanfu-score"
         sink: "*"
         max_per_minute: 10
       - source: "*"
@@ -643,7 +515,6 @@ filters:
       - "无关"
     target_sources:
       - "bwe-tradfi"
-      - "kobeissi-letter"
       - "fed-press"
       - "bloomberg-markets"
       - "bloomberg-economics"

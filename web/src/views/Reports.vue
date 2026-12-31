@@ -6,7 +6,6 @@
         <select v-model="selectedType" @change="refresh">
           <option value="">All</option>
           <option value="us-macro-report">us-macro-report</option>
-          <option value="guanfu-score">guanfu-score</option>
           <option value="pre-market-briefing">pre-market-briefing</option>
           <option value="closing-briefing">closing-briefing</option>
           <option value="us-preview">us-preview</option>

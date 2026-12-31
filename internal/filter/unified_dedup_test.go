@@ -54,7 +54,7 @@ func newTestDedup() (*UnifiedDedup, error) {
 	return NewUnifiedDedup(newFakeDedupStore(), UnifiedDedupConfig{
 		TTL: 3600,
 		DedupGroups: [][]string{
-			{"trump-rss", "bwe-tradfi", "kobeissi-letter", "bloomberg-markets"},
+			{"trump-rss", "bwe-tradfi", "bloomberg-economics", "bloomberg-markets"},
 		},
 		Semantic: SemanticSubConfig{
 			Enabled:    true,
@@ -137,7 +137,7 @@ func TestDedupDigestSkipsSemantic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.ShouldFilter("kobeissi-letter", DigestSinkName, newsMsg("kobeissi-letter", "BREAKING: Trump cancels US attack on Iran")) {
+	if u.ShouldFilter("bloomberg-economics", DigestSinkName, newsMsg("bloomberg-economics", "BREAKING: Trump cancels US attack on Iran")) {
 		t.Fatal("first should pass")
 	}
 	// trump-rss 的相似标题(同事件不同措辞):direct 会被 stage3 语义拦,digest 放行
@@ -152,7 +152,7 @@ func TestDedupDirectKeepsSemantic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.ShouldFilter("kobeissi-letter", "wechat-main", newsMsg("kobeissi-letter", "Trump cancels US attack on Iran")) {
+	if u.ShouldFilter("bloomberg-economics", "wechat-main", newsMsg("bloomberg-economics", "Trump cancels US attack on Iran")) {
 		t.Fatal("first should pass")
 	}
 	// 同词不同序,相似度 1.0 > 阈值 0.75

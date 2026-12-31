@@ -223,8 +223,8 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 			}
 		}
 	}
-	if externalRouted != 9 {
-		t.Fatalf("typed external sources=%d, want 9 (7 RSS + wallstcn-hk + jin10)", externalRouted)
+	if externalRouted != 6 {
+		t.Fatalf("typed external sources=%d, want 6 (RSS)", externalRouted)
 	}
 
 	// 价值投资口径：即时直推有每日预算，溢出进 news_aggregate 摘要。
@@ -242,16 +242,6 @@ func TestProductionTypedRoutingUsesNarrowCriticalPolicies(t *testing.T) {
 		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDirect,
 		&routeBandExpectation{maxPerDay: 3, priority: 70},
 		&routeBandExpectation{maxPerDay: 0, priority: 50, briefingTarget: "news_aggregate"})
-	// 图表型分析直推，限 8 条/日；溢出进 news_aggregate，避免冷启动一次推 20 条。
-	assertSourcePolicy(t, sources, "kobeissi-letter", 300, nil, nil,
-		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDirect,
-		&routeBandExpectation{maxPerDay: 8, priority: 60},
-		&routeBandExpectation{maxPerDay: 0, priority: 40, briefingTarget: "news_aggregate"})
-	// 中国/AH 中文覆盖：hk-stock 频道 min_score 2，直推预算 2/日。
-	assertSourcePolicy(t, sources, "wallstcn-hk", 180, nil, nil,
-		false, AIPolicyBypass, RouteDefaultSilent, RouteDefaultDirect,
-		&routeBandExpectation{maxPerDay: 2, priority: 70},
-		&routeBandExpectation{maxPerDay: 6, priority: 60, briefingTarget: "news_aggregate"})
 	assertSourcePolicy(t, sources, "fed-press", 900, nil, nil,
 		true, AIPolicyBypass, RouteDefaultSilent, RouteDefaultSilent,
 		&routeBandExpectation{maxPerDay: 0, priority: 100}, nil)

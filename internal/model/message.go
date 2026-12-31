@@ -123,7 +123,7 @@ func IsStructuredReport(sourceType string) bool {
 	switch sourceType {
 	// 仅保留实际注册的源类型(morning-scan/limit-up-ladder 等已移除的
 	// 历史类型分支于 2026-08-02 清理,防残留类型误走结构化路径)。
-	case "market-briefing", "us-macro-report", "guanfu", "script":
+	case "market-briefing", "us-macro-report", "script":
 		return true
 	}
 	return false

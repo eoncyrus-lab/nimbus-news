@@ -519,8 +519,6 @@ func sourceMeta(sourceType string) (color int, emoji string) {
 	switch sourceType {
 	case "market-briefing":
 		return 0x2ECC71, "🌅" // 绿色 — 简报(盘前/收盘/美盘前瞻)
-	case "guanfu":
-		return 0x9B59B6, "🔭" // 紫色 — BTC 观复
 	case "us-macro-report":
 		return 0x3498DB, "🌎" // 蓝色 — 宏观
 	case "rss":

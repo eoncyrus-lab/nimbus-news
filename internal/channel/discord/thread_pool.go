@@ -133,13 +133,10 @@ func (p *ThreadPool) getThreadName(sourceName string) string {
 		"trump-rss": "🐘 Trump News",
 
 		// 财经新闻
-		"bwe-tradfi":     "💰 财经新闻",
-		"kobeissi-letter": "📰 Kobeissi Letter",
+		"bwe-tradfi": "💰 财经新闻",
 
 		// 美股 / 宏观
 		"us-macro-report": "🌎 美国宏观",
-
-		"guanfu-score":   "🔭 观复盘面",
 	}
 
 	if name, ok := topicNames[sourceName]; ok {

@@ -24,7 +24,6 @@ require (
 
 require (
 	github.com/Ricaardo/nimbus-os/datasources v0.0.0
-	github.com/Ricaardo/nimbus-os/guanfu v0.0.0
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bytedance/sonic v1.14.0 // indirect
 	github.com/bytedance/sonic/loader v0.3.0 // indirect
@@ -55,7 +54,6 @@ require (
 	github.com/quic-go/quic-go v0.54.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rogpeppe/go-internal v1.13.1 // indirect
-	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.0 // indirect
 	github.com/vcaesar/cedar v0.20.2 // indirect
@@ -79,5 +77,3 @@ require (
 // （market.Service、nasdaq.FetchCalendar 等），不能直接指向可变的 ../nimbus-os。
 // 来源：eoncyrus-lab/nimbus-os @ 652ecf8^（news 移出 monorepo 前的最后一个提交）。
 replace github.com/Ricaardo/nimbus-os/datasources => ./third_party/datasources
-
-replace github.com/Ricaardo/nimbus-os/guanfu => ./third_party/guanfu

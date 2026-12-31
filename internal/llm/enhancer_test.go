@@ -316,13 +316,13 @@ func newTestEnhancer(chatResp, heavyResp string) *NewsEnhancer {
 func TestEnhanceBatch_B1_StructuredReportTagsPreserved(t *testing.T) {
 	// assessReport (ChatHeavy) returns a non-empty comment so the goroutine proceeds.
 	e := newTestEnhancer("", "市场情绪偏谨慎，关注支撑位。")
-	msg := model.NewNewsMessage("观复BTC读盘", "比特币当前处于关键支撑位。")
-	msg.SourceType = "guanfu"
-	msg.Tags = []string{"crypto", "btc", "观复"}
+	msg := model.NewNewsMessage("盘前简报", "市场情绪偏谨慎，关注支撑位。")
+	msg.SourceType = "market-briefing"
+	msg.Tags = []string{"macro", "us", "briefing"}
 
 	e.EnhanceBatch(context.Background(), []*model.Message{msg}, 1)
 
-	want := []string{"crypto", "btc", "观复"}
+	want := []string{"macro", "us", "briefing"}
 	if !reflect.DeepEqual(msg.Tags, want) {
 		t.Errorf("B1 regression: Tags after EnhanceBatch = %v, want %v", msg.Tags, want)
 	}

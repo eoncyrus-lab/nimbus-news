@@ -662,8 +662,6 @@ func SourceEmojiForType(sourceType string) string {
 	switch sourceType {
 	case "market-briefing":
 		return "🌅"
-	case "guanfu":
-		return "🔭"
 	case "rss":
 		return "📰"
 	case "us-macro-report":
